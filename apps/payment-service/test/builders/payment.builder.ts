@@ -1,0 +1,39 @@
+import { PaymentMethod, PaymentStatus } from '../../src/domain/enums.js';
+import { Payment } from '../../src/entities/payment.entity.js';
+import { Wallet } from '../../src/entities/wallet.entity.js';
+
+export const CUSTOMER_ID = '11111111-1111-4111-8111-111111111111';
+export const ORDER_ID = '0b5a1f9e-3c2d-4e8f-9a7b-6c5d4e3f2a1b';
+export const PAYMENT_ID = 'c3a1b2d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+
+const AT = new Date('2026-11-29T10:00:00.000Z');
+
+/** A wallet with ₹1,500 by default. */
+export function aWallet(overrides: Partial<Wallet> = {}): Wallet {
+  return Object.assign(new Wallet(), {
+    customerId: CUSTOMER_ID,
+    balancePaise: 150000,
+    version: 1,
+    createdAt: AT,
+    updatedAt: AT,
+    ...overrides,
+  });
+}
+
+/** A completed ₹1,079.09 wallet payment by default. */
+export function aPayment(overrides: Partial<Payment> = {}): Payment {
+  return Object.assign(new Payment(), {
+    id: PAYMENT_ID,
+    orderId: ORDER_ID,
+    customerId: CUSTOMER_ID,
+    amountPaise: 107909,
+    currency: 'INR',
+    method: PaymentMethod.WALLET,
+    status: PaymentStatus.COMPLETED,
+    failureReason: null,
+    invoicePath: null,
+    createdAt: AT,
+    updatedAt: AT,
+    ...overrides,
+  });
+}

@@ -805,7 +805,7 @@ Goal: events flow between Order and Inventory, visible in AKHQ.
 
 Goal: the complete happy path and every failure path work end to end.
 
-- [ ] Payment entities: `payments`, `wallets`; wallet top-up and read APIs
+- [x] Payment entities: `payments`, `wallets`; wallet top-up and read APIs
 - [ ] `PaymentGateway` strategies (Wallet, Card, UPI) with an injectable `RandomSource`
 - [ ] `OrderPaymentRequested` leads to `PaymentCompleted` or `PaymentFailed`
 - [ ] Compensation: `PaymentFailed` cancels the order; `OrderCancelled` releases stock and refunds if paid; `OrderConfirmed` commits the reservation

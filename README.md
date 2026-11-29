@@ -14,6 +14,7 @@ npm install          # also installs the Git pre-commit hook
 npm run infra:up     # Postgres, Kafka, topic creation, AKHQ
 npm run migration:run:inventory
 npm run migration:run:order
+npm run migration:run:payment
 npm run start:dev    # inventory-service in watch mode
 ```
 
@@ -56,12 +57,12 @@ Errors always come back in the same shape: `statusCode`, `code` (a stable code s
 
 ## API docs and health checks
 
-| What         | Where                             | Notes                                                                                    |
-| ------------ | --------------------------------- | ---------------------------------------------------------------------------------------- |
-| Swagger UI   | http://localhost:3002/docs        | Try every endpoint in the browser; error codes are listed per endpoint. Order: port 3001 |
-| OpenAPI JSON | http://localhost:3002/docs-json   | Import into Postman: File → Import → paste the URL                                       |
-| Liveness     | `GET localhost:3002/health/live`  | 200 while the process runs                                                               |
-| Readiness    | `GET localhost:3002/health/ready` | 200 when the database answers, 503 when it does not. Order: port 3001                    |
+| What         | Where                             | Notes                                                                                              |
+| ------------ | --------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Swagger UI   | http://localhost:3002/docs        | Try every endpoint in the browser; error codes are listed per endpoint. Order: 3001, payment: 3003 |
+| OpenAPI JSON | http://localhost:3002/docs-json   | Import into Postman: File → Import → paste the URL                                                 |
+| Liveness     | `GET localhost:3002/health/live`  | 200 while the process runs                                                                         |
+| Readiness    | `GET localhost:3002/health/ready` | 200 when the database answers, 503 when it does not. Order: 3001, payment: 3003                    |
 
 Swagger is on outside production. Set `SWAGGER_ENABLED=true` or `false` to override that.
 
@@ -104,6 +105,24 @@ curl -X POST localhost:3001/api/v1/orders \
 ```
 
 Placing an order also sends `OrderCreated`. The inventory service then reserves every line of the order or none of them, and answers with `StockReserved` or `StockReservationFailed` (which lists the short items). `GET /api/v1/products/:id` on port 3002 shows the units moving from `available` to `reserved`, and the `stock_reservations` table in `inventory_db` shows which order holds them. The order then moves on by itself: to AWAITING_PAYMENT (and sends `OrderPaymentRequested`) or to FAILED. `GET /api/v1/orders/:id` shows each move in `history`.
+
+## Payment API
+
+Runs on port 3003 (`npm run start:dev -- payment-service`). Payments are created by the order flow, when an order asks to be paid, not through the API.
+
+| Method and path                              | What it does                                                 |
+| -------------------------------------------- | ------------------------------------------------------------ |
+| `POST /api/v1/wallets/:customerId/top-up`    | Add money to a test wallet; the first top-up creates it      |
+| `GET /api/v1/wallets/:customerId`            | The wallet balance, or 404 `WALLET_NOT_FOUND`                |
+| `GET /api/v1/payments?orderId=&page=&limit=` | Payments, newest first; with `orderId`, that order's payment |
+| `GET /api/v1/payments/:id`                   | One payment                                                  |
+
+A top-up is between ₹0.01 and ₹1,00,000, with at most 2 decimals. A wallet holds at most ₹10,00,000: a top-up past that returns 422 `WALLET_BALANCE_LIMIT_EXCEEDED`.
+
+```bash
+curl -X POST localhost:3003/api/v1/wallets/11111111-1111-4111-8111-111111111111/top-up \
+  -H 'content-type: application/json' -d '{"amount":2000}'
+```
 
 ## Following one order
 

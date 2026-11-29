@@ -1,7 +1,12 @@
-// Fixed values used across the payment-service.
+// Fixed values used across the payment service. Error codes live in
+// constants/errors.ts.
+
+import { ServiceName } from '@app/contracts';
+
+// Service
 
 /** Name on every log line. */
-export const SERVICE_NAME = 'payment-service';
+export const SERVICE_NAME = ServiceName.PAYMENT;
 
 /** Port used when PORT is not set. */
 export const DEFAULT_PORT = 3003;
@@ -11,3 +16,34 @@ export const API_DOCS = {
   title: 'Payment Service',
   description: 'Charges customers, refunds cancelled orders and creates invoice PDFs.',
 };
+
+// Database
+
+/** Database used outside production when TYPEORM_DATABASE is not set. */
+export const LOCAL_DATABASE = 'payment_db';
+
+// Wallets
+
+/** Every wallet holds Indian rupees. */
+export const WALLET_CURRENCY = 'INR';
+
+/** Largest single top-up, in rupees (₹1,00,000), to catch typos such as 1000000. */
+export const MAX_TOP_UP_RUPEES = 100_000;
+
+/** Highest balance a test wallet may reach: ₹10,00,000, in paise. */
+export const MAX_WALLET_BALANCE_PAISE = 100_000_000;
+
+/** Swagger description of the `:customerId` path parameter on wallet routes. */
+export const CUSTOMER_ID_PARAM = {
+  name: 'customerId',
+  description: 'Customer ID',
+  format: 'uuid',
+} as const;
+
+// Payments
+
+/** Swagger description of the `:id` path parameter on payment routes. */
+export const PAYMENT_ID_PARAM = { name: 'id', description: 'Payment ID', format: 'uuid' } as const;
+
+/** Longest failure reason a payment stores, as PaymentFailed carries it (INSUFFICIENT_BALANCE). */
+export const FAILURE_REASON_MAX_LENGTH = 64;
