@@ -10,5 +10,7 @@ import { WalletsService } from '../services/wallets.service.js';
   imports: [TypeOrmModule.forFeature([Wallet])],
   controllers: [WalletsController],
   providers: [WalletsService, { provide: WALLET_REPOSITORY, useClass: TypeOrmWalletRepository }],
+  // The WALLET gateway charges and refunds through the same repository.
+  exports: [WALLET_REPOSITORY],
 })
 export class WalletsModule {}

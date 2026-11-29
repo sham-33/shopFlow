@@ -81,6 +81,51 @@ describe('TypeOrmWalletRepository (Postgres)', () => {
     expect(await balanceOf(ALICE)).toBe(200000);
   });
 
+  describe('debit', () => {
+    it('takes the amount when the balance covers it, down to exactly zero', async () => {
+      await wallets.topUp(ALICE, 50000, MAX);
+
+      expect(await wallets.debit(ALICE, 20000)).toBe(true);
+      expect(await wallets.debit(ALICE, 30000)).toBe(true);
+      expect(await balanceOf(ALICE)).toBe(0);
+    });
+
+    it('refuses an amount above the balance, changing nothing', async () => {
+      await wallets.topUp(ALICE, 50000, MAX);
+
+      expect(await wallets.debit(ALICE, 50001)).toBe(false);
+      expect(await balanceOf(ALICE)).toBe(50000);
+    });
+
+    it('refuses a customer who has no wallet', async () => {
+      expect(await wallets.debit(ALICE, 1)).toBe(false);
+    });
+
+    it('never overspends: of 10 charges of ₹100 at once on ₹500, exactly 5 go through', async () => {
+      await wallets.topUp(ALICE, 50000, MAX);
+
+      const results = await Promise.all(
+        Array.from({ length: 10 }, () => wallets.debit(ALICE, 10000)),
+      );
+
+      expect(results.filter(Boolean)).toHaveLength(5);
+      expect(await balanceOf(ALICE)).toBe(0);
+    });
+  });
+
+  describe('credit', () => {
+    it('gives the amount back, even above the top-up limit', async () => {
+      await wallets.topUp(ALICE, MAX, MAX);
+
+      expect(await wallets.credit(ALICE, 10000)).toBe(true);
+      expect(await balanceOf(ALICE)).toBe(MAX + 10000);
+    });
+
+    it('reports a customer who has no wallet', async () => {
+      expect(await wallets.credit(ALICE, 10000)).toBe(false);
+    });
+  });
+
   it('finds no wallet for a customer who never topped up', async () => {
     expect(await wallets.findByCustomerId(ALICE)).toBeNull();
   });

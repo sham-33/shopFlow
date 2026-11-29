@@ -28,6 +28,7 @@ apps/<service>/
 │   ├── decorators/           # custom parameter and validation decorators, e.g. @IdempotencyKey()
 │   ├── services/             # business rules
 │   ├── domain/               # enums, state machines, strategies: pure rules, no HTTP or database
+│   ├── gateways/             # payment service: one PaymentGateway per method, PaymentGatewayFactory
 │   ├── repository/           # <name>.repository.ts (interface + token), typeorm-<name>.repository.ts
 │   ├── entities/             # TypeORM tables
 │   ├── dto/                  # request and response classes

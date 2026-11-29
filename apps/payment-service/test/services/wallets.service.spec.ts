@@ -15,6 +15,8 @@ describe('WalletsService', () => {
     wallets = {
       findByCustomerId: vi.fn<WalletRepository['findByCustomerId']>(),
       topUp: vi.fn<WalletRepository['topUp']>().mockResolvedValue(true),
+      debit: vi.fn<WalletRepository['debit']>(),
+      credit: vi.fn<WalletRepository['credit']>(),
     };
     service = new WalletsService(wallets, {
       transaction: (work: (m: EntityManager) => Promise<unknown>) => work(manager),

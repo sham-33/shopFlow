@@ -35,4 +35,38 @@ export class TypeOrmWalletRepository implements WalletRepository {
     );
     return rows.length > 0;
   }
+
+  public async debit(
+    customerId: string,
+    amountPaise: number,
+    manager?: EntityManager,
+  ): Promise<boolean> {
+    // The check and the change are one statement, so two charges can never
+    // both take the last rupees. TypeORM also bumps version and updated_at.
+    const result = await (manager ?? this.dataSource.manager)
+      .createQueryBuilder()
+      .update(Wallet)
+      .set({ balancePaise: () => 'balance - :amount' })
+      .where('customer_id = :customerId AND balance >= :amount', {
+        customerId,
+        amount: paiseTransformer.to(amountPaise),
+      })
+      .execute();
+    return (result.affected ?? 0) > 0;
+  }
+
+  public async credit(
+    customerId: string,
+    amountPaise: number,
+    manager?: EntityManager,
+  ): Promise<boolean> {
+    const result = await (manager ?? this.dataSource.manager)
+      .createQueryBuilder()
+      .update(Wallet)
+      .set({ balancePaise: () => 'balance + :amount' })
+      .where('customer_id = :customerId', { customerId })
+      .setParameter('amount', paiseTransformer.to(amountPaise))
+      .execute();
+    return (result.affected ?? 0) > 0;
+  }
 }

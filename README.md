@@ -119,6 +119,16 @@ Runs on port 3003 (`npm run start:dev -- payment-service`). Payments are created
 
 A top-up is between ₹0.01 and ₹1,00,000, with at most 2 decimals. A wallet holds at most ₹10,00,000: a top-up past that returns 422 `WALLET_BALANCE_LIMIT_EXCEEDED`.
 
+There is no real payment provider. Each method is a fake gateway with fixed rules, so every outcome can be tried on purpose:
+
+| Method   | Declines when                                      | Reason                 |
+| -------- | -------------------------------------------------- | ---------------------- |
+| `WALLET` | The wallet balance is lower than the amount        | `INSUFFICIENT_BALANCE` |
+| `CARD`   | The amount is above ₹1,00,000                      | `LIMIT_EXCEEDED`       |
+| `UPI`    | At random, `UPI_FAILURE_RATE` of the time (0 to 1) | `DECLINED`             |
+
+`UPI_FAILURE_RATE` defaults to `0.1` outside production; set it to `0` or `1` to make UPI always pass or always fail.
+
 ```bash
 curl -X POST localhost:3003/api/v1/wallets/11111111-1111-4111-8111-111111111111/top-up \
   -H 'content-type: application/json' -d '{"amount":2000}'

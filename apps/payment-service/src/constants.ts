@@ -47,3 +47,11 @@ export const PAYMENT_ID_PARAM = { name: 'id', description: 'Payment ID', format:
 
 /** Longest failure reason a payment stores, as PaymentFailed carries it (INSUFFICIENT_BALANCE). */
 export const FAILURE_REASON_MAX_LENGTH = 64;
+
+// Gateways
+
+/** CARD declines any amount above this: ₹1,00,000, in paise. */
+export const CARD_LIMIT_PAISE = 10_000_000;
+
+/** UPI_FAILURE_RATE outside production when it is not set: 1 charge in 10 is declined. */
+export const DEFAULT_UPI_FAILURE_RATE = '0.1';

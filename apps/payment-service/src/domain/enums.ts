@@ -16,5 +16,18 @@ export enum PaymentStatus {
   CANCELLED = 'CANCELLED',
 }
 
+/**
+ * Why a gateway declined a charge. Stored in payments.failure_reason and sent
+ * as PaymentFailed's reason.
+ */
+export enum DeclineReason {
+  /** WALLET: the balance is lower than the amount, or the customer has no wallet. */
+  INSUFFICIENT_BALANCE = 'INSUFFICIENT_BALANCE',
+  /** CARD: the amount is above the card limit. */
+  LIMIT_EXCEEDED = 'LIMIT_EXCEEDED',
+  /** UPI: the bank declined. */
+  DECLINED = 'DECLINED',
+}
+
 // Also sent in events, so the one definition lives in the contracts library.
 export { PaymentMethod } from '@app/contracts';
