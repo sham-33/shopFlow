@@ -9,11 +9,6 @@ export enum PaymentStatus {
   FAILED = 'FAILED',
   /** A completed payment was given back after the order was cancelled. */
   REFUNDED = 'REFUNDED',
-  /**
-   * The order was cancelled before it was charged. Kept as a marker, so a
-   * payment request that arrives late (from a retry topic) is skipped.
-   */
-  CANCELLED = 'CANCELLED',
 }
 
 /**

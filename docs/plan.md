@@ -141,6 +141,7 @@ Any other move throws `InvalidOrderStateException` (HTTP 409). Keep these rules 
 | `stock_reservations`                  | `id`, `order_id`, `product_id`, `quantity`, `status` (RESERVED, COMMITTED, RELEASED), `created_at` |
 | `import_jobs`                         | `id`, `status`, `total_rows`, `success_rows`, `failed_rows`, `errors` (json)                       |
 | `outbox_events`, `processed_events` | Reliability tables (section 7)                                                                                 |
+| `cancelled_orders`                    | `order_id`, `reason`, `cancelled_at`: orders already cancelled, so late work for them is refused (section 5.3) |
 
 **Key rule:** stock for an order is reserved **all or nothing**. If an order has 3 items and only 2 are in stock, nothing is reserved and `StockReservationFailed` is published with the missing items.
 
@@ -172,9 +173,10 @@ There is no real payment gateway. Each payment method is a **fake gateway class*
 
 | Table                                   | Important columns                                                                                                                                                                                                                    |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `payments`                            | `id`, `order_id` (unique, so one order is never charged twice), `customer_id`, `amount`, `currency`, `method`, `status` (COMPLETED, FAILED, REFUNDED, CANCELLED), `failure_reason`, `invoice_path`, `created_at` |
+| `payments`                            | `id`, `order_id` (unique, so one order is never charged twice), `customer_id`, `amount`, `currency`, `method`, `status` (COMPLETED, FAILED, REFUNDED), `failure_reason`, `invoice_path`, `created_at` |
 | `wallets`                             | `customer_id`, `balance`, `version`                                                                                                                                                                                            |
 | `outbox_events`, `processed_events` | Reliability tables (section 7)                                                                                                                                                                                                       |
+| `cancelled_orders`                    | `order_id`, `reason`, `cancelled_at`: orders already cancelled, so a late payment request is refused (section 5.3) |
 
 **Kafka:** publishes `PaymentCompleted`, `PaymentFailed`, `PaymentRefunded`. Listens to `OrderPaymentRequested` (charge) and `OrderCancelled` (refund if it was paid).
 
@@ -274,7 +276,7 @@ When a handler fails, the error type decides what happens:
 1. **Temporary error** (database timeout, a lock conflict): the consumer copies the message to its `<service>.retry` topic with headers `x-attempt`, `x-original-topic` and `x-error`. A retry consumer waits before trying again (1 s, then 5 s, then 30 s).
 2. **After 3 failed attempts**, the message goes to `<service>.dlt` (dead-letter topic).
 3. **Permanent error** (bad message shape, unknown event type): it goes straight to the DLT. Retrying will never fix it.
-4. You look at DLT messages in AKHQ, fix the bug, and replay them with a small admin script that moves them back to the original topic.
+4. You look at DLT messages in AKHQ, fix the bug, and replay them with a small admin script (`npm run dlt:replay`) that sends them to the service's own retry topic as a fresh attempt, so only the service that failed reads them again.
 
 This gives you the same safety that RabbitMQ dead-letter queues give, with Kafka only.
 
@@ -325,7 +327,7 @@ Read it top to bottom: the main column is the happy path, and the dashed arrows 
 | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Customer cancels while the payment is still being processed | Payment charges first, then reads `OrderCancelled` and refunds. Order ignores the late `PaymentCompleted` (the state machine blocks it, so log it and move on) and becomes REFUNDED on `PaymentRefunded`. | Both events are in `orders.events` with the same key, so Payment always sees them in order. Payment refunds based on what it holds, not on what Order thought. |
 | Customer cancels while stock is still being reserved        | Inventory reserves, then releases right after.                                                                                                                                                                  | Same partition, so `OrderCreated` is always handled before `OrderCancelled`.                                                                                 |
-| A retry breaks the order                                    | If `OrderPaymentRequested` went to the retry topic, `OrderCancelled` may be handled first. Payment then saves a CANCELLED marker row for that order, and the late payment request is skipped.               | Retry topics do not keep order, so each service remembers cancelled order IDs and refuses later work for them.                                                   |
+| A retry breaks the order                                    | If `OrderPaymentRequested` went to the retry topic, `OrderCancelled` may be handled first. Payment (and Inventory) recorded the order in `cancelled_orders`, so the late request is skipped.               | Retry topics do not keep order, so each service remembers cancelled order IDs and refuses later work for them.                                                   |
 | The same event arrives twice                                | The second copy is skipped.                                                                                                                                                                                     | `processed_events` check (section 7.2).                                                                                                                        |
 | A service is down                                           | Its events wait in Kafka; it continues from its last committed offset when it restarts.                                                                                                                         | Kafka stores events; offsets are committed only after the database work succeeds.                                                                                |
 
@@ -809,7 +811,7 @@ Goal: the complete happy path and every failure path work end to end.
 - [x] `PaymentGateway` strategies (Wallet, Card, UPI) with an injectable `RandomSource`
 - [x] `OrderPaymentRequested` leads to `PaymentCompleted` or `PaymentFailed`
 - [x] Compensation: `PaymentFailed` cancels the order; `OrderCancelled` releases stock and refunds if paid; `OrderConfirmed` commits the reservation
-- [ ] Retry topics with backoff strategy and dead-letter topics, plus a DLT replay script
+- [x] Retry topics with backoff strategy and dead-letter topics, plus a DLT replay script
 - [ ] Run all 5 Saga scenarios from section 9.3 by hand
 
 ### Week 5: Worker threads and deep testing

@@ -47,7 +47,7 @@ libs/contracts/               # imported as @app/contracts: the events every ser
 └── test/
 
 libs/messaging/              # imported as @app/messaging: how a service sends and receives events
-├── src/                      # outbox/ (entity, service, relay), inbox/ (processed_events, idempotent consumer), kafka/, consumer/, dispatcher/, MessagingModule
+├── src/                      # outbox/ (entity, service, relay), inbox/ (processed_events, idempotent consumer), kafka/, consumer/ (incl. retry consumer), dispatcher/, retry/ (backoff, DLT replay), saga/ (cancelled_orders), MessagingModule
 └── test/
 ```
 
@@ -214,7 +214,12 @@ Services never talk to Kafka directly. `MessagingModule.forRoot({ serviceName })
 - **Wiring a handler:** pass the handler classes and the modules that export what they need: `MessagingModule.forRoot({ serviceName, imports: [CatalogModule], handlers: [ProductUpdatedHandler] })`. The module creates the handlers, builds the `EventDispatcher` and starts a consumer group named after the service, reading from the start of each topic its handlers need. Handlers live in `src/messaging/handlers/`, one per event type.
 - **Events that change a row's status:** name the status the event moves the row from, and ask the state machine. The state machine alone can allow more than one event should: it lets a CONFIRMED order be cancelled, but `PaymentFailed` must only cancel one that is waiting for payment. An event the row can no longer take (a `StockReserved` for an order the customer has cancelled) is logged and skipped, because retrying would never make it valid. If the versioned update finds the row changed since it was read, throw: everything rolls back, the message is read again, and the next attempt decides on the new status.
 - **Outbox failures:** while Kafka is down, events wait and go out in order once it is back. An event Kafka refuses for good (a non-retriable broker answer such as `MESSAGE_TOO_LARGE`) is parked (`parked_at`, `park_reason`) and logged as an error, so it cannot hold up the events behind it. Outbox rows are ordered by `clock_timestamp()`, the time of the insert, not by `now()`, the time the transaction began.
-- **Failures:** a message that breaks the contract is moved to `<service>.dlt` with `x-original-topic`, `x-original-partition` and `x-error` headers, and the consumer carries on. An error from a handler is passed on: the offset is not committed and the message is read again. Retry topics with backoff come in Week 4.
+- **Failures** (docs/plan.md, section 4.7). Either way the consumer carries on, so one bad message never holds up the ones behind it.
+  - A message that breaks the contract goes straight to `<service>.dlt`: retrying cannot fix it.
+  - When a handler throws, the message is copied to `<service>.retry` with `x-attempt`, `x-original-topic`, `x-original-partition`, `x-error` and `x-retry-at` (when it is due), keeping its key and event headers. A second consumer group (`<service>.retry`) handles it once due, sending heartbeats while it waits. After 3 retries (1 s, 5 s, 25 s by default; `RETRY_BACKOFF=fixed` waits 5 s each time) it goes to `<service>.dlt`.
+  - Only when that copy cannot be sent is the error passed on: the offset is not committed and the message is read again.
+  - After fixing the cause, `npm run dlt:replay -- <service>` lists the dead letters, and `--event-id <id>` or `--all` sends them to the service's retry topic as attempt 0. Sending one twice is harmless: a message already handled is skipped.
+- **Late events:** retries do not keep the order of one order's events, so a service that undoes work on `OrderCancelled` records the order with `CANCELLED_ORDER_REPOSITORY` (table `cancelled_orders`, entity `CancelledOrder` in the database config) and refuses later work for it: inventory never reserves, payment never charges, a cancelled order.
 - Events for one order must stay in order: never publish from a second place, and key them by the order ID (`createEvent` does this).
 
 ## Swagger

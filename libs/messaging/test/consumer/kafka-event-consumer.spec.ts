@@ -56,7 +56,7 @@ describe('KafkaEventConsumer', () => {
         offset: '5',
         timestamp: '0',
         attributes: 0,
-        headers: {},
+        headers: { 'x-event-type': Buffer.from('ProductUpdated') },
       },
       heartbeat: () => Promise.resolve(),
       pause: () => () => undefined,
@@ -68,6 +68,7 @@ describe('KafkaEventConsumer', () => {
       partition: 1,
       key: Buffer.from('p1'),
       value: Buffer.from('{}'),
+      headers: { 'x-event-type': 'ProductUpdated' },
     });
   });
 

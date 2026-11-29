@@ -1,5 +1,5 @@
-import { type AnyEvent, EventType } from '@app/contracts';
-import type { IdempotentConsumer, OutboxService } from '@app/messaging';
+import { type AnyEvent, CancelReason, EventType } from '@app/contracts';
+import type { CancelledOrderRepository, IdempotentConsumer, OutboxService } from '@app/messaging';
 import { Logger } from '@nestjs/common';
 import type { DataSource, EntityManager } from 'typeorm';
 import type { Mocked } from 'vitest';
@@ -27,6 +27,7 @@ describe('ReservationSettlementService', () => {
   let reservations: Mocked<StockReservationRepository>;
   let addToOutbox: ReturnType<typeof vi.fn<OutboxService['add']>>;
   let run: ReturnType<typeof vi.fn<IdempotentConsumer['run']>>;
+  let recordCancelled: ReturnType<typeof vi.fn<CancelledOrderRepository['record']>>;
   let service: ReservationSettlementService;
 
   const eventsWritten = (): AnyEvent[] => addToOutbox.mock.calls.map(([, event]) => event);
@@ -50,6 +51,7 @@ describe('ReservationSettlementService', () => {
       changeStatus: vi.fn<StockReservationRepository['changeStatus']>(),
     };
     addToOutbox = vi.fn<OutboxService['add']>().mockResolvedValue(undefined);
+    recordCancelled = vi.fn<CancelledOrderRepository['record']>().mockResolvedValue(undefined);
     run = vi
       .fn<IdempotentConsumer['run']>()
       .mockImplementation(async (_manager, _consumer, _eventId, work) => {
@@ -64,6 +66,7 @@ describe('ReservationSettlementService', () => {
       {
         transaction: (work: (m: EntityManager) => Promise<unknown>) => work(manager),
       } as unknown as DataSource,
+      { record: recordCancelled, isCancelled: vi.fn() },
     );
   });
 
@@ -219,6 +222,24 @@ describe('ReservationSettlementService', () => {
       expect(stock.returnSold).not.toHaveBeenCalled();
       expect(addToOutbox).not.toHaveBeenCalled();
     });
+
+    it.each([
+      ['with stock to give back', [aReservation()]],
+      ['with nothing reserved', []],
+    ])(
+      'remembers the order is cancelled, %s, so a late OrderCreated is refused',
+      async (_case, rows) => {
+        givenReservations(...rows);
+
+        await service.releaseForOrder(anOrderCancelled(CancelReason.PAYMENT_FAILED));
+
+        expect(recordCancelled).toHaveBeenCalledExactlyOnceWith(
+          ORDER_ID,
+          CancelReason.PAYMENT_FAILED,
+          manager,
+        );
+      },
+    );
 
     it('records the event under its own consumer name, in the transaction', async () => {
       const event = anOrderCancelled();

@@ -1,5 +1,5 @@
 import { type AnyEvent, EventType } from '@app/contracts';
-import type { IdempotentConsumer, OutboxService } from '@app/messaging';
+import type { CancelledOrderRepository, IdempotentConsumer, OutboxService } from '@app/messaging';
 import type { DataSource, EntityManager } from 'typeorm';
 import type { Mocked } from 'vitest';
 import { ReservationStatus } from '../../src/domain/enums.js';
@@ -28,6 +28,7 @@ describe('StockReservationsService', () => {
   let reservations: Mocked<StockReservationRepository>;
   let addToOutbox: ReturnType<typeof vi.fn<OutboxService['add']>>;
   let run: ReturnType<typeof vi.fn<IdempotentConsumer['run']>>;
+  let isCancelled: ReturnType<typeof vi.fn<CancelledOrderRepository['isCancelled']>>;
   let service: StockReservationsService;
 
   /** The events written to the outbox, in order. */
@@ -79,6 +80,7 @@ describe('StockReservationsService', () => {
       changeStatus: vi.fn<StockReservationRepository['changeStatus']>(),
     };
     addToOutbox = vi.fn<OutboxService['add']>().mockResolvedValue(undefined);
+    isCancelled = vi.fn<CancelledOrderRepository['isCancelled']>().mockResolvedValue(false);
     // A first delivery: runs the work, as IdempotentConsumer does.
     run = vi
       .fn<IdempotentConsumer['run']>()
@@ -94,6 +96,7 @@ describe('StockReservationsService', () => {
       {
         transaction: (work: (m: EntityManager) => Promise<unknown>) => work(manager),
       } as unknown as DataSource,
+      { isCancelled, record: vi.fn() },
     );
   });
 
@@ -271,6 +274,16 @@ describe('StockReservationsService', () => {
           },
         });
       });
+    });
+
+    it('reserves nothing for an order already cancelled: its OrderCreated came late, from the retry topic', async () => {
+      isCancelled.mockResolvedValue(true);
+
+      expect(await service.reserveForOrder(anOrderCreated())).toBe(true);
+
+      expect(isCancelled).toHaveBeenCalledWith(ORDER_ID, manager);
+      expect(stock.reserve).not.toHaveBeenCalled();
+      expect(addToOutbox).not.toHaveBeenCalled();
     });
 
     it('does nothing for an OrderCreated it has already handled, and says so', async () => {

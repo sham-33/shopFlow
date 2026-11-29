@@ -3,5 +3,5 @@
   "compilerOptions": {
     "noEmit": true
   },
-  "include": ["apps/**/*", "libs/**/*"]
+  "include": ["apps/**/*", "libs/**/*", "scripts/**/*"]
 }

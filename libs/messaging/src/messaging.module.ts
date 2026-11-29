@@ -1,10 +1,11 @@
 import { CorrelationScope } from '@app/common';
-import type { ServiceName } from '@app/contracts';
+import { retryTopic, type ServiceName } from '@app/contracts';
 import { Module, type DynamicModule, type Provider, type Type } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Kafka } from 'kafkajs';
 import { KAFKA_CONNECTION_TIMEOUT_MS } from './constants.js';
 import { KAFKA_CONSUMER, KafkaEventConsumer } from './consumer/kafka-event-consumer.js';
+import { KAFKA_RETRY_CONSUMER, KafkaRetryConsumer } from './consumer/kafka-retry-consumer.js';
 import { MessageProcessor } from './consumer/message-processor.js';
 import { EventDispatcher } from './dispatcher/event-dispatcher.js';
 import { EVENT_HANDLERS, type EventHandler } from './dispatcher/event-handler.js';
@@ -21,6 +22,9 @@ import { OutboxRelayScheduler } from './outbox/outbox-relay.scheduler.js';
 import { OUTBOX_REPOSITORY } from './outbox/outbox.repository.js';
 import { OutboxService } from './outbox/outbox.service.js';
 import { TypeOrmOutboxRepository } from './outbox/typeorm-outbox.repository.js';
+import { BACKOFF_STRATEGY, type BackoffStrategy, readBackoffStrategy } from './retry/backoff.js';
+import { CANCELLED_ORDER_REPOSITORY } from './saga/cancelled-order.repository.js';
+import { TypeOrmCancelledOrderRepository } from './saga/typeorm-cancelled-order.repository.js';
 
 /**
  * The service side of messaging: the outbox (write events with
@@ -47,7 +51,8 @@ export interface MessagingOptions {
  * service's DatabaseModule.
  *
  * The service's database config must list `OutboxEvent` and `ProcessedEvent`
- * as entities, and its migrations must create their tables.
+ * as entities, and its migrations must create their tables. A service that
+ * injects CANCELLED_ORDER_REPOSITORY also lists `CancelledOrder`.
  */
 @Module({})
 export class MessagingModule {
@@ -88,6 +93,8 @@ export class MessagingModule {
       OutboxRelay,
       OutboxRelayScheduler,
       IdempotentConsumer,
+      // Only services that handle OrderCancelled use it; their migrations create the table.
+      { provide: CANCELLED_ORDER_REPOSITORY, useClass: TypeOrmCancelledOrderRepository },
     ];
 
     if (handlers.length > 0) {
@@ -95,15 +102,18 @@ export class MessagingModule {
         ...handlers,
         { provide: EVENT_HANDLERS, useFactory: (...all: EventHandler[]) => all, inject: handlers },
         EventDispatcher,
+        // Read at start-up, so a bad RETRY_BACKOFF stops the service at once.
+        { provide: BACKOFF_STRATEGY, useFactory: readBackoffStrategy },
         {
           provide: MessageProcessor,
           useFactory: (
             dispatcher: EventDispatcher,
             publisher: EventPublisher,
             correlation: CorrelationScope,
-          ) => new MessageProcessor(serviceName, dispatcher, publisher, correlation),
+            backoff: BackoffStrategy,
+          ) => new MessageProcessor(serviceName, dispatcher, publisher, correlation, backoff),
           // CorrelationScope comes from the global CommonModule.
-          inject: [EventDispatcher, EVENT_PUBLISHER, CorrelationScope],
+          inject: [EventDispatcher, EVENT_PUBLISHER, CorrelationScope, BACKOFF_STRATEGY],
         },
         {
           // One consumer group per service: its copies share the partitions.
@@ -120,6 +130,23 @@ export class MessagingModule {
           ) => new KafkaEventConsumer(consumer, dispatcher, processor),
           inject: [KAFKA_CONSUMER, EventDispatcher, MessageProcessor],
         },
+        {
+          // A group of its own: a retry that waits never holds up the business topics.
+          provide: KAFKA_RETRY_CONSUMER,
+          useFactory: () =>
+            kafka().consumer({
+              groupId: `${serviceName}.retry`,
+              allowAutoTopicCreation: false,
+            }),
+        },
+        {
+          provide: KafkaRetryConsumer,
+          useFactory: (
+            consumer: ConstructorParameters<typeof KafkaRetryConsumer>[0],
+            processor: MessageProcessor,
+          ) => new KafkaRetryConsumer(consumer, retryTopic(serviceName), processor),
+          inject: [KAFKA_RETRY_CONSUMER, MessageProcessor],
+        },
       );
     }
 
@@ -129,7 +156,7 @@ export class MessagingModule {
       global: true,
       imports: [TypeOrmModule.forFeature([OutboxEvent, ProcessedEvent]), ...imports],
       providers,
-      exports: [OutboxService, IdempotentConsumer],
+      exports: [OutboxService, IdempotentConsumer, CANCELLED_ORDER_REPOSITORY],
     };
   }
 }

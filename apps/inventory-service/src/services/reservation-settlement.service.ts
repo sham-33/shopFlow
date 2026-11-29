@@ -1,5 +1,10 @@
 import { causedBy, createEvent, type EventEnvelope, EventType } from '@app/contracts';
-import { IdempotentConsumer, OutboxService } from '@app/messaging';
+import {
+  CANCELLED_ORDER_REPOSITORY,
+  type CancelledOrderRepository,
+  IdempotentConsumer,
+  OutboxService,
+} from '@app/messaging';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 import { CONSUMER_NAMES } from '../constants.js';
@@ -30,6 +35,7 @@ export class ReservationSettlementService {
     private readonly outbox: OutboxService,
     private readonly idempotent: IdempotentConsumer,
     private readonly dataSource: DataSource,
+    @Inject(CANCELLED_ORDER_REPOSITORY) private readonly cancelled: CancelledOrderRepository,
   ) {}
 
   /**
@@ -63,8 +69,11 @@ export class ReservationSettlementService {
    * @returns false if this OrderCancelled was already handled.
    */
   public releaseForOrder(event: EventEnvelope<EventType.ORDER_CANCELLED>): Promise<boolean> {
-    const { orderId } = event.payload;
+    const { orderId, reason } = event.payload;
     return this.settle(event, CONSUMER_NAMES.STOCK_RELEASE, async (manager) => {
+      // Remembered even when nothing is held yet: an OrderCreated that comes
+      // later from the retry topic is then refused instead of reserving.
+      await this.cancelled.record(orderId, reason, manager);
       const held = await this.reservationsOf(orderId, [RESERVED, COMMITTED], manager);
       if (held.length === 0) {
         this.logger.log(`Nothing to release for order ${orderId}`);

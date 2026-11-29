@@ -1,10 +1,11 @@
 import { type CorrelationScope, getCorrelationId, runWithCorrelationId } from '@app/common';
 import { Logger } from '@nestjs/common';
 import { EventType, ServiceName } from '@app/contracts';
-import { DEAD_LETTER_ERROR_MAX_LENGTH } from '../../src/constants.js';
+import { FAILURE_ERROR_MAX_LENGTH } from '../../src/constants.js';
 import type { EventDispatcher } from '../../src/dispatcher/event-dispatcher.js';
 import type { EventPublisher } from '../../src/kafka/event-publisher.js';
 import { MessageProcessor, type ReceivedMessage } from '../../src/consumer/message-processor.js';
+import { ExponentialBackoff } from '../../src/retry/backoff.js';
 import { anEvent } from '../builders/outbox.builder.js';
 
 const messageOf = (
@@ -15,8 +16,12 @@ const messageOf = (
   partition: 2,
   key: Buffer.from('order-1'),
   value: value === null ? null : Buffer.from(value),
+  headers: {},
   ...overrides,
 });
+
+/** Fixed clock: the time a failure is handled. */
+const NOW = 1_795_000_000_000;
 
 describe('MessageProcessor', () => {
   let dispatch: ReturnType<typeof vi.fn<EventDispatcher['dispatch']>>;
@@ -31,6 +36,7 @@ describe('MessageProcessor', () => {
     vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     vi.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     dispatch = vi.fn<EventDispatcher['dispatch']>().mockResolvedValue(true);
     publish = vi.fn<EventPublisher['publish']>().mockResolvedValue(undefined);
     // Sets the correlation ID like the real scope; its log binding is tested in libs/common.
@@ -42,6 +48,9 @@ describe('MessageProcessor', () => {
       { dispatch } as unknown as EventDispatcher,
       { publish },
       { run: runInScope } as unknown as CorrelationScope,
+      // 1 s, 5 s, 25 s
+      new ExponentialBackoff(1000, 5, 30_000),
+      () => NOW,
     );
   });
 
@@ -106,13 +115,120 @@ describe('MessageProcessor', () => {
     );
   });
 
-  it('passes on a handler error, so the message is not committed and is read again', async () => {
-    const failure = new Error('lock conflict');
-    dispatch.mockRejectedValue(failure);
+  describe('when the handler fails', () => {
+    const event = anEvent();
+    const eventHeaders = {
+      'x-event-id': event.eventId,
+      'x-event-type': 'OrderConfirmed',
+      'x-correlation-id': 'c-91ab',
+    };
+    /** A copy of the message in the retry topic, at retry number `attempt`. */
+    const retried = (attempt: number): ReceivedMessage =>
+      messageOf(JSON.stringify(event), {
+        topic: 'inventory-service.retry',
+        partition: 0,
+        headers: {
+          ...eventHeaders,
+          'x-original-topic': 'orders.events',
+          'x-original-partition': '2',
+          'x-attempt': String(attempt),
+          'x-error': 'lock conflict',
+          'x-retry-at': String(NOW - 1),
+        },
+      });
 
-    await expect(processor.process(messageOf(JSON.stringify(anEvent())))).rejects.toBe(failure);
+    beforeEach(() => {
+      dispatch.mockRejectedValue(new Error('lock conflict'));
+    });
 
-    expect(publish).not.toHaveBeenCalled();
+    it('sends it to the retry topic for a first retry in 1 s, and carries on', async () => {
+      await expect(
+        processor.process(messageOf(JSON.stringify(event), { headers: eventHeaders })),
+      ).resolves.toBeUndefined();
+
+      expect(publish).toHaveBeenCalledExactlyOnceWith([
+        {
+          topic: 'inventory-service.retry',
+          key: 'order-1',
+          value: JSON.stringify(event),
+          headers: {
+            ...eventHeaders,
+            'x-original-topic': 'orders.events',
+            'x-original-partition': '2',
+            'x-attempt': '1',
+            'x-error': 'lock conflict',
+            'x-retry-at': String(NOW + 1000),
+          },
+        },
+      ]);
+      expect(Logger.prototype.warn).toHaveBeenCalledWith(
+        expect.stringContaining('retry 1 of 3 in 1000 ms'),
+      );
+    });
+
+    it.each([
+      [1, 2, 5000],
+      [2, 3, 25_000],
+    ])(
+      'sends retry %s that fails back as retry %s, %s ms later, keeping where it came from',
+      async (attempt, next, delay) => {
+        await processor.process(retried(attempt));
+
+        expect(sentHeaders()).toMatchObject({
+          'x-original-topic': 'orders.events',
+          'x-original-partition': '2',
+          'x-attempt': String(next),
+          'x-retry-at': String(NOW + delay),
+        });
+        expect(publish.mock.calls[0]?.[0][0]?.topic).toBe('inventory-service.retry');
+      },
+    );
+
+    it('moves it to the dead-letter topic when the third retry fails too', async () => {
+      await expect(processor.process(retried(3))).resolves.toBeUndefined();
+
+      expect(publish).toHaveBeenCalledExactlyOnceWith([
+        {
+          topic: 'inventory-service.dlt',
+          key: 'order-1',
+          value: JSON.stringify(event),
+          headers: {
+            ...eventHeaders,
+            'x-original-topic': 'orders.events',
+            'x-original-partition': '2',
+            'x-attempt': '3',
+            'x-error': 'lock conflict',
+          },
+        },
+      ]);
+      expect(Logger.prototype.error).toHaveBeenCalledWith(
+        expect.stringContaining(`Moved OrderConfirmed ${event.eventId} to inventory-service.dlt`),
+      );
+    });
+
+    it('handles a due retry like any message, and sends nothing when it works', async () => {
+      dispatch.mockResolvedValue(true);
+
+      await processor.process(retried(2));
+
+      expect(dispatch).toHaveBeenCalledExactlyOnceWith(event);
+      expect(publish).not.toHaveBeenCalled();
+    });
+
+    it('records an error that is not an Error object as text', async () => {
+      dispatch.mockRejectedValue('timeout');
+
+      await processor.process(messageOf(JSON.stringify(event)));
+
+      expect(sentHeaders()['x-error']).toBe('timeout');
+    });
+
+    it('passes the error on when the retry topic is unreachable, so the message is read again', async () => {
+      const failure = new Error('broker down');
+      publish.mockRejectedValue(failure);
+
+      await expect(processor.process(messageOf(JSON.stringify(event)))).rejects.toBe(failure);
+    });
   });
 
   describe('a message that can never be handled', () => {
@@ -138,6 +254,7 @@ describe('MessageProcessor', () => {
             headers: {
               'x-original-topic': 'orders.events',
               'x-original-partition': '2',
+              'x-attempt': '0',
               'x-error': expect.any(String) as string,
             },
           },
@@ -170,7 +287,26 @@ describe('MessageProcessor', () => {
         ),
       );
 
-      expect(sentHeaders()['x-error']).toHaveLength(DEAD_LETTER_ERROR_MAX_LENGTH);
+      expect(sentHeaders()['x-error']).toHaveLength(FAILURE_ERROR_MAX_LENGTH);
+    });
+
+    it('keeps the topic it first came from when it breaks the contract on a retry', async () => {
+      await processor.process(
+        messageOf('oops', {
+          topic: 'inventory-service.retry',
+          headers: {
+            'x-original-topic': 'orders.events',
+            'x-original-partition': '1',
+            'x-attempt': '2',
+          },
+        }),
+      );
+
+      expect(sentHeaders()).toMatchObject({
+        'x-original-topic': 'orders.events',
+        'x-original-partition': '1',
+        'x-attempt': '2',
+      });
     });
 
     it('sends a message without a value, keeping an empty string for it', async () => {

@@ -3,6 +3,7 @@ import { Injectable, type OnApplicationBootstrap, type OnModuleDestroy } from '@
 import type { Consumer } from 'kafkajs';
 import { EventDispatcher } from '../dispatcher/event-dispatcher.js';
 import { MessageProcessor } from './message-processor.js';
+import { toReceivedMessage } from './received-message.js';
 
 /** The part of a kafkajs Consumer that the event consumer uses. */
 export type KafkaConsumer = Pick<Consumer, 'connect' | 'disconnect' | 'subscribe' | 'run'>;
@@ -42,12 +43,7 @@ export class KafkaEventConsumer implements OnApplicationBootstrap, OnModuleDestr
     await this.consumer.run({
       // kafkajs commits a message's offset after this function returns.
       eachMessage: async ({ topic, partition, message }) => {
-        await this.processor.process({
-          topic,
-          partition,
-          key: message.key,
-          value: message.value,
-        });
+        await this.processor.process(toReceivedMessage(topic, partition, message));
       },
     });
   }

@@ -7,7 +7,12 @@ import {
   type OrderedItem,
   type UnavailableItem,
 } from '@app/contracts';
-import { IdempotentConsumer, OutboxService } from '@app/messaging';
+import {
+  CANCELLED_ORDER_REPOSITORY,
+  type CancelledOrderRepository,
+  IdempotentConsumer,
+  OutboxService,
+} from '@app/messaging';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 import { CONSUMER_NAMES } from '../constants.js';
@@ -46,6 +51,7 @@ export class StockReservationsService {
     private readonly outbox: OutboxService,
     private readonly idempotent: IdempotentConsumer,
     private readonly dataSource: DataSource,
+    @Inject(CANCELLED_ORDER_REPOSITORY) private readonly cancelled: CancelledOrderRepository,
   ) {}
 
   /**
@@ -65,6 +71,14 @@ export class StockReservationsService {
         CONSUMER_NAMES.STOCK_RESERVATION,
         orderCreated.eventId,
         async () => {
+          // Retry topics do not keep the order of events: an OrderCreated can
+          // come after its OrderCancelled. Reserving then would hold stock for good.
+          if (await this.cancelled.isCancelled(orderId, manager)) {
+            this.logger.warn(
+              `Skipped OrderCreated for order ${orderId}: the order was cancelled first`,
+            );
+            return;
+          }
           const result = await this.reserveAll(orderId, items, manager);
           const answer: AnyEvent = result.reserved
             ? createEvent(

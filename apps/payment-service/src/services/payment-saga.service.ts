@@ -7,7 +7,12 @@ import {
   EventType,
   type OrderPaymentRequestedPayload,
 } from '@app/contracts';
-import { IdempotentConsumer, OutboxService } from '@app/messaging';
+import {
+  CANCELLED_ORDER_REPOSITORY,
+  type CancelledOrderRepository,
+  IdempotentConsumer,
+  OutboxService,
+} from '@app/messaging';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 import { CONSUMER_NAMES } from '../constants.js';
@@ -36,6 +41,7 @@ export class PaymentSagaService {
     private readonly outbox: OutboxService,
     private readonly idempotent: IdempotentConsumer,
     private readonly dataSource: DataSource,
+    @Inject(CANCELLED_ORDER_REPOSITORY) private readonly cancelled: CancelledOrderRepository,
   ) {}
 
   /**
@@ -43,9 +49,9 @@ export class PaymentSagaService {
    * PaymentFailed. The charge (a wallet debit), the payment row, the answer
    * and the processed_events record commit together.
    *
-   * An order that already has a payment is never charged again: a COMPLETED
-   * or FAILED one means the request was answered, and a CANCELLED one means
-   * the order was cancelled before the request arrived.
+   * An order that already has a payment is never charged again, and neither
+   * is one already cancelled: a request that arrives late from the retry
+   * topic, after its OrderCancelled, is skipped.
    *
    * @returns false if this request was already handled.
    */
@@ -53,6 +59,14 @@ export class PaymentSagaService {
     const order = request.payload;
     return this.dataSource.transaction((manager) =>
       this.idempotent.run(manager, CONSUMER_NAMES.CHARGE, request.eventId, async () => {
+        // Retry topics do not keep the order of events: a request can come
+        // after its OrderCancelled. Charging then would take money no one refunds.
+        if (await this.cancelled.isCancelled(order.orderId, manager)) {
+          this.logger.warn(
+            `Skipped OrderPaymentRequested for order ${order.orderId}: the order was cancelled first`,
+          );
+          return;
+        }
         const existing = await this.payments.findByOrderId(order.orderId, manager);
         if (existing) {
           this.logger.warn(
@@ -101,9 +115,12 @@ export class PaymentSagaService {
    * @returns false if this OrderCancelled was already handled.
    */
   public refundOrder(cancelled: EventEnvelope<EventType.ORDER_CANCELLED>): Promise<boolean> {
-    const { orderId } = cancelled.payload;
+    const { orderId, reason } = cancelled.payload;
     return this.dataSource.transaction((manager) =>
       this.idempotent.run(manager, CONSUMER_NAMES.REFUND, cancelled.eventId, async () => {
+        // Remembered even with no payment yet: a payment request that comes
+        // later from the retry topic is then refused instead of charged.
+        await this.cancelled.record(orderId, reason, manager);
         const payment = await this.payments.findByOrderId(orderId, manager);
         if (payment?.status !== PaymentStatus.COMPLETED) {
           this.logger.log(

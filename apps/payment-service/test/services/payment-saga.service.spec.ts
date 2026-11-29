@@ -1,5 +1,5 @@
-import { type AnyEvent, EventType } from '@app/contracts';
-import type { IdempotentConsumer, OutboxService } from '@app/messaging';
+import { type AnyEvent, CancelReason, EventType } from '@app/contracts';
+import type { CancelledOrderRepository, IdempotentConsumer, OutboxService } from '@app/messaging';
 import { Logger } from '@nestjs/common';
 import type { DataSource, EntityManager } from 'typeorm';
 import type { Mocked } from 'vitest';
@@ -25,6 +25,9 @@ describe('PaymentSagaService', () => {
   let forMethod: ReturnType<typeof vi.fn<PaymentGatewayFactory['forMethod']>>;
   let addToOutbox: ReturnType<typeof vi.fn<OutboxService['add']>>;
   let run: ReturnType<typeof vi.fn<IdempotentConsumer['run']>>;
+  let cancelled: {
+    [K in keyof CancelledOrderRepository]: ReturnType<typeof vi.fn<CancelledOrderRepository[K]>>;
+  };
   let service: PaymentSagaService;
 
   /** The events written to the outbox, in order. */
@@ -50,6 +53,10 @@ describe('PaymentSagaService', () => {
     refund = vi.fn<PaymentGateway['refund']>().mockResolvedValue(undefined);
     forMethod = vi.fn<PaymentGatewayFactory['forMethod']>((method) => ({ method, charge, refund }));
     addToOutbox = vi.fn<OutboxService['add']>().mockResolvedValue(undefined);
+    cancelled = {
+      record: vi.fn<CancelledOrderRepository['record']>().mockResolvedValue(undefined),
+      isCancelled: vi.fn<CancelledOrderRepository['isCancelled']>().mockResolvedValue(false),
+    };
     // A first delivery: runs the work, as IdempotentConsumer does.
     run = vi
       .fn<IdempotentConsumer['run']>()
@@ -65,6 +72,7 @@ describe('PaymentSagaService', () => {
       {
         transaction: (work: (m: EntityManager) => Promise<unknown>) => work(manager),
       } as unknown as DataSource,
+      cancelled,
     );
   });
 
@@ -183,6 +191,20 @@ describe('PaymentSagaService', () => {
       },
     );
 
+    it('charges nothing for an order already cancelled: the request came late, from the retry topic', async () => {
+      cancelled.isCancelled.mockResolvedValue(true);
+
+      expect(await service.chargeOrder(aPaymentRequest())).toBe(true);
+
+      expect(cancelled.isCancelled).toHaveBeenCalledWith(ORDER_ID, manager);
+      expect(charge).not.toHaveBeenCalled();
+      expect(payments.insert).not.toHaveBeenCalled();
+      expect(addToOutbox).not.toHaveBeenCalled();
+      expect(Logger.prototype.warn).toHaveBeenCalledWith(
+        expect.stringContaining('the order was cancelled first'),
+      );
+    });
+
     it('records the request as handled under its own consumer name, in the transaction', async () => {
       const request = aPaymentRequest();
 
@@ -239,15 +261,15 @@ describe('PaymentSagaService', () => {
     });
 
     it('writes PaymentRefunded with the amount in rupees, caused by OrderCancelled', async () => {
-      const cancelled = anOrderCancelled();
+      const cancelledEvent = anOrderCancelled();
 
-      await service.refundOrder(cancelled);
+      await service.refundOrder(cancelledEvent);
 
       expect(addToOutbox).toHaveBeenCalledExactlyOnceWith(manager, expect.anything());
       expect(eventsWritten()[0]).toMatchObject({
         eventType: EventType.PAYMENT_REFUNDED,
         aggregateId: ORDER_ID,
-        causationId: cancelled.eventId,
+        causationId: cancelledEvent.eventId,
         payload: { orderId: ORDER_ID, paymentId: PAYMENT_ID, amount: 1079.09 },
       });
     });
@@ -276,15 +298,33 @@ describe('PaymentSagaService', () => {
       expect(addToOutbox).not.toHaveBeenCalled();
     });
 
-    it('records the event under its own consumer name, in the transaction', async () => {
-      const cancelled = anOrderCancelled();
+    it.each([
+      ['a paid order', aPayment()],
+      ['an order with no payment yet', null],
+    ])(
+      'remembers the cancellation of %s, so a late payment request is refused',
+      async (_case, payment) => {
+        payments.findByOrderId.mockResolvedValue(payment);
 
-      await service.refundOrder(cancelled);
+        await service.refundOrder(anOrderCancelled(CancelReason.PAYMENT_FAILED));
+
+        expect(cancelled.record).toHaveBeenCalledExactlyOnceWith(
+          ORDER_ID,
+          CancelReason.PAYMENT_FAILED,
+          manager,
+        );
+      },
+    );
+
+    it('records the event under its own consumer name, in the transaction', async () => {
+      const cancelledEvent = anOrderCancelled();
+
+      await service.refundOrder(cancelledEvent);
 
       expect(run).toHaveBeenCalledWith(
         manager,
         'payment-service.refund',
-        cancelled.eventId,
+        cancelledEvent.eventId,
         expect.any(Function),
       );
     });

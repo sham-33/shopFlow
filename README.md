@@ -147,6 +147,20 @@ grep journey-1 order.log inventory.log payment.log   # logs saved from each serv
 
 In AKHQ (http://localhost:8080), open the `orders.events`, `inventory.events` and `payments.events` topics, go to Data, and search by header value `journey-1`, or by key (the order ID). An order's events all share its ID as key, so they sit in one partition, in order. Each event's `causationId` names the event that caused it: `OrderCreated`, then `StockReserved`, `OrderPaymentRequested`, `PaymentCompleted` and `OrderConfirmed`.
 
+## Retries and dead letters
+
+When an event handler fails, for example on a lock conflict or a database timeout, the message is not lost and does not hold up the ones behind it. It is copied to the service's retry topic (`order-service.retry`, `inventory-service.retry`, `payment-service.retry`) and tried again after 1 s, 5 s and 25 s (`RETRY_BACKOFF=fixed` waits 5 s each time). If the third retry fails too, or the message breaks the event contract, it goes to the service's dead-letter topic (`<service>.dlt`), with the reason in its `x-error` header. Both are visible in AKHQ.
+
+After fixing the cause, send dead letters back for another try:
+
+```bash
+npm run dlt:replay -- inventory-service                  # list them; sends nothing
+npm run dlt:replay -- inventory-service --event-id <id>  # retry one
+npm run dlt:replay -- inventory-service --all            # retry all
+```
+
+Retries can change the order in which one order's events are handled, so the inventory and payment services remember cancelled orders (`cancelled_orders`) and skip a reservation or charge that arrives after the cancellation.
+
 ## Database migrations
 
 The schema changes only through TypeORM migrations; `synchronize` is off. Each service's migrations live in `apps/<service>/src/migrations/`.
@@ -172,16 +186,17 @@ Services connect with `TYPEORM_HOST`, `TYPEORM_PORT`, `TYPEORM_USERNAME`, `TYPEO
 
 ## Scripts
 
-| Script               | What it does                                                              |
-| -------------------- | ------------------------------------------------------------------------- |
-| `npm run build`      | Build every app into `dist/apps/<service>`                                |
-| `npm run lint`       | ESLint with type-aware rules                                              |
-| `npm run format`     | Prettier on the whole repo                                                |
-| `npm run typecheck`  | `tsc` over all apps, libs and tests                                       |
-| `npm test`           | Unit tests (`*.spec.ts`)                                                  |
-| `npm run test:cov`   | Unit tests with the coverage gate                                         |
-| `npm run test:int`   | Integration tests (`*.int-spec.ts`) on a throwaway Postgres; needs Docker |
-| `npm run infra:down` | Stop the Docker stack (data is kept)                                      |
+| Script                            | What it does                                                                  |
+| --------------------------------- | ----------------------------------------------------------------------------- |
+| `npm run build`                   | Build every app into `dist/apps/<service>`                                    |
+| `npm run lint`                    | ESLint with type-aware rules                                                  |
+| `npm run format`                  | Prettier on the whole repo                                                    |
+| `npm run typecheck`               | `tsc` over all apps, libs and tests                                           |
+| `npm test`                        | Unit tests (`*.spec.ts`)                                                      |
+| `npm run test:cov`                | Unit tests with the coverage gate                                             |
+| `npm run test:int`                | Integration tests (`*.int-spec.ts`) on a throwaway Postgres; needs Docker     |
+| `npm run dlt:replay -- <service>` | List a service's dead letters; add `--event-id <id>` or `--all` to retry them |
+| `npm run infra:down`              | Stop the Docker stack (data is kept)                                          |
 
 The pre-commit hook runs ESLint and Prettier on staged files, then `typecheck`.
 

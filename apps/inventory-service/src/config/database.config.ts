@@ -1,5 +1,5 @@
 import { createDatabaseConfig } from '@app/common';
-import { OutboxEvent, ProcessedEvent } from '@app/messaging';
+import { CancelledOrder, OutboxEvent, ProcessedEvent } from '@app/messaging';
 import type { DataSourceOptions } from 'typeorm';
 import { LOCAL_DATABASE } from '../constants.js';
 import { Product } from '../entities/product.entity.js';
@@ -10,6 +10,6 @@ import { Stock } from '../entities/stock.entity.js';
 export function inventoryDatabaseConfig(): DataSourceOptions {
   return createDatabaseConfig({
     localDatabase: LOCAL_DATABASE,
-    entities: [Product, Stock, StockReservation, OutboxEvent, ProcessedEvent],
+    entities: [Product, Stock, StockReservation, OutboxEvent, ProcessedEvent, CancelledOrder],
   });
 }

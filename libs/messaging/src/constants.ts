@@ -35,15 +35,41 @@ export const LOCAL_KAFKA_BROKERS = 'localhost:9092';
 /** Longest to wait for the first broker connection and for each request. */
 export const KAFKA_CONNECTION_TIMEOUT_MS = 10_000;
 
-/** Headers added to a message sent to a dead-letter topic. */
-export const DEAD_LETTER_HEADERS = {
+/** Headers added to a message sent to a retry or dead-letter topic. */
+export const FAILURE_HEADERS = {
+  /** The business topic the message first came from; kept across retries. */
   ORIGINAL_TOPIC: 'x-original-topic',
   ORIGINAL_PARTITION: 'x-original-partition',
+  /** Why the last attempt failed. */
   ERROR: 'x-error',
+  /** Which retry this is: 1 for the first. 0 for a replayed dead letter. */
+  ATTEMPT: 'x-attempt',
+  /** When the retry is due, in milliseconds since 1970. */
+  RETRY_AT: 'x-retry-at',
 } as const;
 
-/** Longest error text stored in a dead-letter header. */
-export const DEAD_LETTER_ERROR_MAX_LENGTH = 500;
+/** Longest error text stored in a failure header. */
+export const FAILURE_ERROR_MAX_LENGTH = 500;
+
+// Retries (docs/plan.md, section 4.7)
+
+/** Retries after the first failure; the next failure goes to the dead-letter topic. */
+export const RETRY_MAX_ATTEMPTS = 3;
+
+/** First wait of the exponential backoff. */
+export const RETRY_INITIAL_DELAY_MS = 1000;
+
+/** Each exponential wait is this many times the one before: 1 s, 5 s, 25 s. */
+export const RETRY_BACKOFF_FACTOR = 5;
+
+/** Longest exponential wait. */
+export const RETRY_MAX_DELAY_MS = 30_000;
+
+/** The wait of the fixed backoff (RETRY_BACKOFF=fixed). */
+export const RETRY_FIXED_DELAY_MS = 5000;
+
+/** While a retry waits, how often its consumer tells Kafka it is still alive. */
+export const RETRY_HEARTBEAT_INTERVAL_MS = 3000;
 
 /** The `name` kafkajs gives an error the broker answered with (KafkaJSProtocolError). */
 export const KAFKA_PROTOCOL_ERROR = 'KafkaJSProtocolError';

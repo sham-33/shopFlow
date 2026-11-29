@@ -1,5 +1,5 @@
 import { createDatabaseConfig } from '@app/common';
-import { OutboxEvent, ProcessedEvent } from '@app/messaging';
+import { CancelledOrder, OutboxEvent, ProcessedEvent } from '@app/messaging';
 import type { DataSourceOptions } from 'typeorm';
 import { LOCAL_DATABASE } from '../constants.js';
 import { Payment } from '../entities/payment.entity.js';
@@ -9,6 +9,6 @@ import { Wallet } from '../entities/wallet.entity.js';
 export function paymentDatabaseConfig(): DataSourceOptions {
   return createDatabaseConfig({
     localDatabase: LOCAL_DATABASE,
-    entities: [Payment, Wallet, OutboxEvent, ProcessedEvent],
+    entities: [Payment, Wallet, OutboxEvent, ProcessedEvent, CancelledOrder],
   });
 }
