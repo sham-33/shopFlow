@@ -1,5 +1,10 @@
+import {
+  KafkaJSConnectionError,
+  KafkaJSNumberOfRetriesExceeded,
+  KafkaJSProtocolError,
+} from 'kafkajs';
+import { MessageRejectedError, type OutgoingMessage } from '../../src/kafka/event-publisher.js';
 import { KafkaEventPublisher, type KafkaProducer } from '../../src/kafka/kafka-event-publisher.js';
-import type { OutgoingMessage } from '../../src/kafka/event-publisher.js';
 
 const message = (topic: string, key: string): OutgoingMessage => ({
   topic,
@@ -74,5 +79,54 @@ describe('KafkaEventPublisher', () => {
     producer.sendBatch.mockRejectedValue(failure);
 
     await expect(publisher.publish([message('orders.events', 'o1')])).rejects.toBe(failure);
+  });
+
+  describe('when Kafka refuses', () => {
+    /** A broker answer, as kafkajs builds it from the protocol error code. */
+    const brokerSays = (type: string, retriable: boolean): KafkaJSProtocolError =>
+      new KafkaJSProtocolError({
+        message: `${type} from the broker`,
+        type,
+        code: 1,
+        retriable,
+      } as unknown as Error);
+
+    it('reports a refusal it will never take back, such as MESSAGE_TOO_LARGE, as MessageRejectedError', async () => {
+      const refusal = brokerSays('MESSAGE_TOO_LARGE', false);
+      producer.sendBatch.mockRejectedValue(refusal);
+
+      const sent = publisher.publish([message('orders.events', 'o1')]);
+
+      await expect(sent).rejects.toBeInstanceOf(MessageRejectedError);
+      await expect(sent).rejects.toMatchObject({
+        message: 'Kafka refused the messages: MESSAGE_TOO_LARGE from the broker',
+        cause: refusal,
+      });
+    });
+
+    it.each([
+      [
+        'Kafka is down',
+        new KafkaJSNumberOfRetriesExceeded(new KafkaJSConnectionError('Connection error'), {
+          retryCount: 5,
+          retryTime: 100,
+        }),
+      ],
+      [
+        'the topic does not exist yet',
+        new KafkaJSNumberOfRetriesExceeded(brokerSays('UNKNOWN_TOPIC_OR_PARTITION', true), {
+          retryCount: 5,
+          retryTime: 100,
+        }),
+      ],
+      ['the broker is busy', brokerSays('NOT_ENOUGH_REPLICAS', true)],
+    ])(
+      'passes the error on unchanged when %s, because sending again may work',
+      async (_case, error) => {
+        producer.sendBatch.mockRejectedValue(error);
+
+        await expect(publisher.publish([message('orders.events', 'o1')])).rejects.toBe(error);
+      },
+    );
   });
 });

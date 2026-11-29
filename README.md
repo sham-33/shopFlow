@@ -77,7 +77,7 @@ Runs on port 3001 (`npm run start:dev -- order-service`). Prices come from the o
 | `POST /api/v1/orders/:id/cancel`                      | Cancel a PENDING, AWAITING_PAYMENT or CONFIRMED order (202) |
 | `POST /api/v1/coupons`                                | Create a discount code (admin)                              |
 
-Send a new `Idempotency-Key` (for example a UUID) with each order. Repeating a request with the same key returns the first order with an `Idempotent-Replayed: true` header; using the key for a different order returns 409 `IDEMPOTENCY_KEY_REUSED`.
+Send a new `Idempotency-Key` (for example a UUID) with each order. Keys belong to the customer, so two customers can use the same one. Repeating a request with the same key returns the first order with an `Idempotent-Replayed: true` header; using the key for a different order of the same customer returns 409 `IDEMPOTENCY_KEY_REUSED`.
 
 Orders take an optional `couponCode`, matched without regard to case. Three coupon types exist:
 
@@ -130,20 +130,27 @@ npm run migration:generate:inventory -- apps/inventory-service/src/migrations/Ad
 
 Services reach Kafka through `KAFKA_BROKERS` (default `localhost:9092` outside production). Events are written to an `outbox_events` table in the same transaction as the change, and a relay inside each service sends them (see `libs/messaging`).
 
+If Kafka refuses an event for good (for example `MESSAGE_TOO_LARGE`), the relay parks it so the events behind it keep flowing, and logs an error. Parked events stay in the table with `parked_at` and `park_reason` set. To send one again after fixing the cause, clear `parked_at`:
+
+```sql
+SELECT id, event_type, park_reason FROM outbox_events WHERE parked_at IS NOT NULL;
+UPDATE outbox_events SET parked_at = NULL WHERE id = '<event id>';
+```
+
 Services connect with `TYPEORM_HOST`, `TYPEORM_PORT`, `TYPEORM_USERNAME`, `TYPEORM_PASSWORD` and `TYPEORM_DATABASE`. Outside production each one defaults to the local Docker Postgres; in production the service refuses to start if any is missing.
 
 ## Scripts
 
-| Script               | What it does                               |
-| -------------------- | ------------------------------------------ |
-| `npm run build`      | Build every app into `dist/apps/<service>` |
-| `npm run lint`       | ESLint with type-aware rules               |
-| `npm run format`     | Prettier on the whole repo                 |
-| `npm run typecheck`  | `tsc` over all apps, libs and tests        |
-| `npm test`           | Unit tests (`*.spec.ts`)                   |
-| `npm run test:cov`   | Unit tests with the coverage gate          |
-| `npm run test:int`   | Integration tests (`*.int-spec.ts`)        |
-| `npm run infra:down` | Stop the Docker stack (data is kept)       |
+| Script               | What it does                                                              |
+| -------------------- | ------------------------------------------------------------------------- |
+| `npm run build`      | Build every app into `dist/apps/<service>`                                |
+| `npm run lint`       | ESLint with type-aware rules                                              |
+| `npm run format`     | Prettier on the whole repo                                                |
+| `npm run typecheck`  | `tsc` over all apps, libs and tests                                       |
+| `npm test`           | Unit tests (`*.spec.ts`)                                                  |
+| `npm run test:cov`   | Unit tests with the coverage gate                                         |
+| `npm run test:int`   | Integration tests (`*.int-spec.ts`) on a throwaway Postgres; needs Docker |
+| `npm run infra:down` | Stop the Docker stack (data is kept)                                      |
 
 The pre-commit hook runs ESLint and Prettier on staged files, then `typecheck`.
 

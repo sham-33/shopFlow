@@ -176,6 +176,12 @@ describe('OrdersService', () => {
         expect(orders.insert).not.toHaveBeenCalled();
       });
 
+      it("looks the key up among this customer's orders only", async () => {
+        await service.place(request());
+
+        expect(orders.findByIdempotencyKey).toHaveBeenCalledWith(CUSTOMER_ID, IDEMPOTENCY_KEY);
+      });
+
       it('treats the same lines in a different order as the same request', async () => {
         orders.findByIdempotencyKey.mockResolvedValue(
           anOrder({
@@ -199,7 +205,6 @@ describe('OrdersService', () => {
       });
 
       it.each([
-        ['another customer', { customerId: '99999999-9999-4999-8999-999999999999' }],
         ['another payment method', { paymentMethod: PaymentMethod.CARD }],
         ['another quantity', { items: [{ productId: SHIRT_ID, quantity: 3 }] }],
         ['a coupon', { couponCode: 'SAVE10' }],
@@ -540,10 +545,35 @@ describe('OrdersService', () => {
         orders.changeStatus.mockResolvedValue(true);
 
         await expect(service.cancel(ORDER_ID)).resolves.toBe(cancelled);
-        expect(orders.changeStatus).toHaveBeenCalledWith(ORDER_ID, 4, status, {
-          to: OrderStatus.CANCELLED,
-          cancelReason: CancelReason.CUSTOMER_REQUEST,
-          reason: 'Cancelled by the customer',
+        expect(orders.changeStatus).toHaveBeenCalledWith(
+          ORDER_ID,
+          4,
+          status,
+          {
+            to: OrderStatus.CANCELLED,
+            cancelReason: CancelReason.CUSTOMER_REQUEST,
+            reason: 'Cancelled by the customer',
+          },
+          manager,
+        );
+      },
+    );
+
+    it.each([OrderStatus.PENDING, OrderStatus.AWAITING_PAYMENT, OrderStatus.CONFIRMED])(
+      'writes OrderCancelled for a %s order, in the transaction that cancels it',
+      async (status) => {
+        orders.findById.mockResolvedValue(anOrder({ status }));
+        orders.changeStatus.mockResolvedValue(true);
+
+        await runWithCorrelationId('c-cancel', () => service.cancel(ORDER_ID));
+
+        expect(addToOutbox).toHaveBeenCalledExactlyOnceWith(manager, expect.anything());
+        expect(eventsWritten()[0]).toMatchObject({
+          eventType: EventType.ORDER_CANCELLED,
+          aggregateId: ORDER_ID,
+          correlationId: 'c-cancel',
+          causationId: null,
+          payload: { orderId: ORDER_ID, reason: CancelReason.CUSTOMER_REQUEST },
         });
       },
     );
@@ -563,13 +593,21 @@ describe('OrdersService', () => {
       },
     );
 
-    it('throws ORDER_CHANGED_CONCURRENTLY when someone else updated the order first', async () => {
+    it('throws ORDER_CHANGED_CONCURRENTLY when someone else updated the order first, writing no event', async () => {
       orders.findById.mockResolvedValue(anOrder());
       orders.changeStatus.mockResolvedValue(false);
 
       await expect(service.cancel(ORDER_ID)).rejects.toBeInstanceOf(
         OrderChangedConcurrentlyException,
       );
+      expect(addToOutbox).not.toHaveBeenCalled();
+    });
+
+    it('writes no event for an order that cannot be cancelled', async () => {
+      orders.findById.mockResolvedValue(anOrder({ status: OrderStatus.FAILED }));
+
+      await expect(service.cancel(ORDER_ID)).rejects.toBeInstanceOf(InvalidOrderStateException);
+      expect(addToOutbox).not.toHaveBeenCalled();
     });
 
     it('throws ORDER_NOT_FOUND when the order does not exist', async () => {

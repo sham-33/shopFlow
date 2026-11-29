@@ -75,7 +75,10 @@ export class OrdersService {
    * returns the first order instead of a new one, and announces nothing.
    */
   public async place(request: PlaceOrder): Promise<PlacedOrder> {
-    const earlier = await this.orders.findByIdempotencyKey(request.idempotencyKey);
+    const earlier = await this.orders.findByIdempotencyKey(
+      request.customerId,
+      request.idempotencyKey,
+    );
     if (earlier) {
       return this.replay(earlier, request);
     }
@@ -100,7 +103,10 @@ export class OrdersService {
     }
 
     // A retry with the same key was inserted between our check and our insert.
-    const winner = await this.orders.findByIdempotencyKey(request.idempotencyKey);
+    const winner = await this.orders.findByIdempotencyKey(
+      request.customerId,
+      request.idempotencyKey,
+    );
     if (!winner) {
       throw new Error(
         `Insert reported the Idempotency-Key ${request.idempotencyKey} as taken, but no order has it`,
@@ -124,21 +130,39 @@ export class OrdersService {
 
   /**
    * The customer cancels the order. Allowed from PENDING, AWAITING_PAYMENT
-   * and CONFIRMED; the other services then release the stock and refund a
-   * paid order (Week 3–4).
+   * and CONFIRMED. OrderCancelled is written in the same transaction, so the
+   * inventory service releases the stock and the payment service refunds a
+   * paid order. Both read the topic from the start, so they also catch up on
+   * orders cancelled before they could act on it.
    */
   public async cancel(orderId: string): Promise<Order> {
     const order = await this.getById(orderId);
     this.stateMachine.assertCanMove(order.id, order.status, OrderStatus.CANCELLED);
 
-    const changed = await this.orders.changeStatus(order.id, order.version, order.status, {
-      to: OrderStatus.CANCELLED,
-      cancelReason: CancelReason.CUSTOMER_REQUEST,
-      reason: STATUS_CHANGE_REASONS.CANCELLED_BY_CUSTOMER,
+    await this.dataSource.transaction(async (manager) => {
+      const changed = await this.orders.changeStatus(
+        order.id,
+        order.version,
+        order.status,
+        {
+          to: OrderStatus.CANCELLED,
+          cancelReason: CancelReason.CUSTOMER_REQUEST,
+          reason: STATUS_CHANGE_REASONS.CANCELLED_BY_CUSTOMER,
+        },
+        manager,
+      );
+      if (!changed) {
+        throw new OrderChangedConcurrentlyException(order.id);
+      }
+      await this.outbox.add(
+        manager,
+        createEvent(
+          EventType.ORDER_CANCELLED,
+          { orderId: order.id, reason: CancelReason.CUSTOMER_REQUEST },
+          currentEventContext(),
+        ),
+      );
     });
-    if (!changed) {
-      throw new OrderChangedConcurrentlyException(order.id);
-    }
     return this.getById(order.id);
   }
 
@@ -223,7 +247,10 @@ function toOrderItem(product: CatalogProduct, quantity: number): OrderItem {
   });
 }
 
-/** Same customer, payment method, coupon and product quantities, ignoring the order of the lines. */
+/**
+ * Same payment method, coupon and product quantities, ignoring the order of
+ * the lines. The customer is the same already: keys are looked up per customer.
+ */
 function isSameRequest(existing: Order, request: PlaceOrder): boolean {
   const lines = (items: readonly OrderLine[]): string =>
     items
@@ -231,7 +258,6 @@ function isSameRequest(existing: Order, request: PlaceOrder): boolean {
       .sort()
       .join(',');
   return (
-    existing.customerId === request.customerId &&
     existing.paymentMethod === request.paymentMethod &&
     existing.couponCode === request.couponCode &&
     lines(existing.items ?? []) === lines(request.items)

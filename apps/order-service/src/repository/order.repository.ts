@@ -25,16 +25,20 @@ export interface OrderRepository {
   /** The order with its items (by SKU) and status history (oldest first), or null. */
   findById(id: string, manager?: EntityManager): Promise<Order | null>;
 
-  /** The order placed with this Idempotency-Key, with its items and history, or null. */
-  findByIdempotencyKey(key: string, manager?: EntityManager): Promise<Order | null>;
+  /** The order this customer placed with this Idempotency-Key, with its items and history, or null. */
+  findByIdempotencyKey(
+    customerId: string,
+    key: string,
+    manager?: EntityManager,
+  ): Promise<Order | null>;
 
   /** One page of orders, newest first, without items or history. */
   list(filter: OrderFilter, page: PageRequest): Promise<{ items: Order[]; totalItems: number }>;
 
   /**
    * Inserts the order with its items and history: all or nothing. Returns
-   * null, inserting nothing, when another order already has the same
-   * Idempotency-Key (two retries raced each other).
+   * null, inserting nothing, when the customer already has an order with the
+   * same Idempotency-Key (two retries raced each other).
    */
   insert(order: Order, manager?: EntityManager): Promise<Order | null>;
 

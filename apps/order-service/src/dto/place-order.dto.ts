@@ -22,10 +22,11 @@ import {
   MAX_QUANTITY_PER_ITEM,
 } from '../constants.js';
 import { PaymentMethod } from '../domain/enums.js';
-import { toUpperCase } from './transforms.js';
+import { toLowerCase, toUpperCase } from './transforms.js';
 
 export class OrderLineDto {
   @ApiProperty({ format: 'uuid', example: '33444446-505d-4aaf-b42a-5cbc575a9783' })
+  @Transform(toLowerCase)
   @IsUUID()
   public productId: string;
 
@@ -44,6 +45,7 @@ export class OrderLineDto {
 /** Body of POST /api/v1/orders. Prices come from the catalog, never from the client. */
 export class PlaceOrderDto {
   @ApiProperty({ format: 'uuid', example: '11111111-1111-4111-8111-111111111111' })
+  @Transform(toLowerCase)
   @IsUUID()
   public customerId: string;
 

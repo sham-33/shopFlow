@@ -16,6 +16,20 @@ export class TypeOrmProductRepository implements ProductRepository {
     });
   }
 
+  public findByIdForUpdate(id: string, manager: EntityManager): Promise<Product | null> {
+    return (
+      manager
+        .getRepository(Product)
+        .createQueryBuilder('product')
+        .leftJoinAndSelect('product.stock', 'stock')
+        .where('product.id = :id', { id })
+        // FOR UPDATE OF product: Postgres cannot lock the nullable side of an
+        // outer join, and only the product row needs it.
+        .setLock('pessimistic_write', undefined, ['product'])
+        .getOne()
+    );
+  }
+
   public existsBySku(sku: string, manager?: EntityManager): Promise<boolean> {
     return this.products(manager).existsBy({ sku });
   }

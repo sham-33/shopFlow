@@ -1,6 +1,15 @@
+import { Logger } from '@nestjs/common';
 import type { DataSource, EntityManager } from 'typeorm';
-import { OUTBOX_BATCH_SIZE, OUTBOX_RETENTION_MS } from '../../src/constants.js';
-import type { EventPublisher } from '../../src/kafka/event-publisher.js';
+import {
+  OUTBOX_BATCH_SIZE,
+  OUTBOX_PARK_REASON_MAX_LENGTH,
+  OUTBOX_RETENTION_MS,
+} from '../../src/constants.js';
+import {
+  type EventPublisher,
+  MessageRejectedError,
+  type OutgoingMessage,
+} from '../../src/kafka/event-publisher.js';
 import type { OutboxRepository } from '../../src/outbox/outbox.repository.js';
 import { OutboxRelay } from '../../src/outbox/outbox-relay.js';
 import { aManager, anEvent, anOutboxRow } from '../builders/outbox.builder.js';
@@ -18,6 +27,7 @@ describe('OutboxRelay', () => {
       claimUnpublished: vi.fn<OutboxRepository['claimUnpublished']>().mockResolvedValue([]),
       markPublished: vi.fn(),
       recordFailedAttempt: vi.fn(),
+      park: vi.fn<OutboxRepository['park']>().mockResolvedValue(undefined),
       deletePublishedBefore: vi
         .fn<OutboxRepository['deletePublishedBefore']>()
         .mockResolvedValue(0),
@@ -113,6 +123,12 @@ describe('OutboxRelay', () => {
         expect(outbox.markPublished).not.toHaveBeenCalled();
       });
 
+      it('parks nothing: once Kafka is back, the events go out in order', async () => {
+        await expect(relay.relayBatch()).rejects.toBe(kafkaDown);
+
+        expect(outbox.park).not.toHaveBeenCalled();
+      });
+
       it('counts one more failed attempt for each event, outside the rolled-back transaction', async () => {
         const row = anOutboxRow(anEvent());
         outbox.claimUnpublished.mockResolvedValue([row]);
@@ -127,6 +143,99 @@ describe('OutboxRelay', () => {
         outbox.recordFailedAttempt.mockRejectedValue(new Error('database down too'));
 
         await expect(relay.relayBatch()).rejects.toBe(kafkaDown);
+      });
+    });
+
+    describe('when Kafka refuses one event for good', () => {
+      const first = anOutboxRow(anEvent('7d1e5c2a-4b3f-4e8a-9c1d-2f3a4b5c6d7e'));
+      const tooLarge = anOutboxRow(anEvent('8e2f6d3b-5c40-4f9b-8d2e-3a4b5c6d7e8f'));
+      const third = anOutboxRow(anEvent('9f307e4c-6d51-4fac-9e3f-4b5c6d7e8f90'));
+      const refusal = (): MessageRejectedError =>
+        new MessageRejectedError(
+          'The request included a message larger than the max message size',
+          {
+            cause: new Error('MESSAGE_TOO_LARGE'),
+          },
+        );
+      /** The event IDs of each publish call, in order. */
+      const sends = (): string[][] =>
+        publish.mock.calls.map(([messages]) =>
+          messages.map((m: OutgoingMessage) => m.headers['x-event-id'] ?? ''),
+        );
+
+      beforeEach(() => {
+        vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+        outbox.claimUnpublished.mockResolvedValue([first, tooLarge, third]);
+        // The batch is refused as a whole; alone, only the large event is.
+        publish.mockImplementation((messages) =>
+          messages.some((m) => m.headers['x-event-id'] === tooLarge.id)
+            ? Promise.reject(refusal())
+            : Promise.resolve(),
+        );
+      });
+
+      afterEach(() => {
+        vi.restoreAllMocks();
+      });
+
+      it('sends the batch again one event at a time, in order, to find the refused one', async () => {
+        await relay.relayBatch();
+
+        expect(sends()).toEqual([
+          [first.id, tooLarge.id, third.id],
+          [first.id],
+          [tooLarge.id],
+          [third.id],
+        ]);
+      });
+
+      it("parks the refused event with Kafka's reason, and marks the others published", async () => {
+        expect(await relay.relayBatch()).toBe(2);
+
+        expect(outbox.park).toHaveBeenCalledExactlyOnceWith(
+          tooLarge.id,
+          'Kafka refused the messages: The request included a message larger than the max message size',
+          manager,
+        );
+        expect(outbox.markPublished).toHaveBeenCalledExactlyOnceWith([first.id, third.id], manager);
+        expect(outbox.recordFailedAttempt).not.toHaveBeenCalled();
+      });
+
+      it('logs the parked event as an error, so someone looks at it', async () => {
+        await relay.relayBatch();
+
+        expect(Logger.prototype.error).toHaveBeenCalledWith(
+          expect.stringContaining(
+            `Parked outbox event ${tooLarge.id} (OrderConfirmed to orders.events)`,
+          ),
+        );
+      });
+
+      it('keeps the stored reason within its column', async () => {
+        outbox.claimUnpublished.mockResolvedValue([tooLarge]);
+        publish.mockRejectedValue(
+          new MessageRejectedError('x'.repeat(1000), { cause: new Error('MESSAGE_TOO_LARGE') }),
+        );
+
+        await relay.relayBatch();
+
+        expect(outbox.park.mock.calls[0]?.[1]).toHaveLength(OUTBOX_PARK_REASON_MAX_LENGTH);
+      });
+
+      it('stops and passes on an error that may pass, such as Kafka going down half way', async () => {
+        const kafkaDown = new Error('broker not available');
+        publish
+          .mockRejectedValueOnce(refusal())
+          .mockResolvedValueOnce(undefined)
+          .mockRejectedValueOnce(kafkaDown);
+
+        await expect(relay.relayBatch()).rejects.toBe(kafkaDown);
+
+        // The transaction rolls back: the event already sent goes again later,
+        // which consumers skip as a duplicate.
+        expect(outbox.park).not.toHaveBeenCalled();
+        expect(outbox.markPublished).not.toHaveBeenCalled();
+        expect(outbox.recordFailedAttempt).toHaveBeenCalledWith([first.id, tooLarge.id, third.id]);
       });
     });
 

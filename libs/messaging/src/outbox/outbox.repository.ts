@@ -16,9 +16,9 @@ export interface OutboxRepository {
   add(event: NewOutboxEvent, manager?: EntityManager): Promise<void>;
 
   /**
-   * The oldest unpublished events, up to `limit`, locked until the transaction
-   * ends. Events another transaction has locked are skipped, so two copies of a
-   * service never send the same event.
+   * The oldest unpublished events that are not parked, up to `limit`, locked
+   * until the transaction ends. Events another transaction has locked are
+   * skipped, so two copies of a service never send the same event.
    */
   claimUnpublished(limit: number, manager: EntityManager): Promise<OutboxEvent[]>;
 
@@ -26,6 +26,9 @@ export interface OutboxRepository {
 
   /** Adds 1 to `attempts`. Runs outside the failed transaction, so it is kept. */
   recordFailedAttempt(ids: readonly string[]): Promise<void>;
+
+  /** Sets the event aside with Kafka's reason, so the relay sends the ones behind it. */
+  park(id: string, reason: string, manager: EntityManager): Promise<void>;
 
   /** Deletes events published before `cutoff` and returns how many. */
   deletePublishedBefore(cutoff: Date): Promise<number>;

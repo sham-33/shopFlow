@@ -1,5 +1,6 @@
 import type { AnyEvent } from '@app/contracts';
 import { Column, CreateDateColumn, Entity, Index, PrimaryColumn } from 'typeorm';
+import { OUTBOX_PARK_REASON_MAX_LENGTH } from '../constants.js';
 
 /**
  * An event waiting to go to Kafka (docs/plan.md, section 7.1). Written in the
@@ -28,7 +29,17 @@ export class OutboxEvent {
   @Column({ type: 'jsonb' })
   public payload: AnyEvent;
 
-  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  /**
+   * When the row was written. The relay sends rows in this order, so it must be
+   * the time of the insert, not of the transaction's start (which is what
+   * now() gives). Two transactions that change the same row take turns on its
+   * lock, and the second one's insert then always comes later.
+   */
+  @CreateDateColumn({
+    name: 'created_at',
+    type: 'timestamptz',
+    default: () => 'clock_timestamp()',
+  })
   public createdAt: Date;
 
   /** Null until Kafka has the event. */
@@ -38,4 +49,21 @@ export class OutboxEvent {
   /** How many times sending it failed. */
   @Column({ type: 'int', default: 0 })
   public attempts: number;
+
+  /**
+   * Set when Kafka refused the event for good (for example MESSAGE_TOO_LARGE).
+   * The relay skips parked events so the ones behind keep flowing. Clear it to
+   * send the event again.
+   */
+  @Column({ name: 'parked_at', type: 'timestamptz', nullable: true })
+  public parkedAt: Date | null;
+
+  /** Kafka's reason for refusing a parked event. */
+  @Column({
+    name: 'park_reason',
+    type: 'varchar',
+    length: OUTBOX_PARK_REASON_MAX_LENGTH,
+    nullable: true,
+  })
+  public parkReason: string | null;
 }

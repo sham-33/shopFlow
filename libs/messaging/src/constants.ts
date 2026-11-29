@@ -14,6 +14,9 @@ export const OUTBOX_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 /** How often published events older than the retention time are deleted. */
 export const OUTBOX_CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
+/** Longest reason stored on a parked outbox event: Kafka's error message. */
+export const OUTBOX_PARK_REASON_MAX_LENGTH = 500;
+
 // Kafka messages
 
 /** Headers copied from the envelope, so tools such as AKHQ show them without opening the JSON. */
@@ -41,3 +44,6 @@ export const DEAD_LETTER_HEADERS = {
 
 /** Longest error text stored in a dead-letter header. */
 export const DEAD_LETTER_ERROR_MAX_LENGTH = 500;
+
+/** The `name` kafkajs gives an error the broker answered with (KafkaJSProtocolError). */
+export const KAFKA_PROTOCOL_ERROR = 'KafkaJSProtocolError';
