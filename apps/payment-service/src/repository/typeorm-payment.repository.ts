@@ -2,7 +2,7 @@ import { type PageRequest, toSkipTake } from '@app/common';
 import { Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager, type Repository } from 'typeorm';
 import { Payment } from '../entities/payment.entity.js';
-import type { PaymentFilter, PaymentRepository } from './payment.repository.js';
+import type { NewPayment, PaymentFilter, PaymentRepository } from './payment.repository.js';
 
 @Injectable()
 export class TypeOrmPaymentRepository implements PaymentRepository {
@@ -10,6 +10,15 @@ export class TypeOrmPaymentRepository implements PaymentRepository {
 
   public findById(id: string, manager?: EntityManager): Promise<Payment | null> {
     return this.payments(manager).findOneBy({ id });
+  }
+
+  public findByOrderId(orderId: string, manager?: EntityManager): Promise<Payment | null> {
+    return this.payments(manager).findOneBy({ orderId });
+  }
+
+  public insert(payment: NewPayment, manager?: EntityManager): Promise<Payment> {
+    const payments = this.payments(manager);
+    return payments.save(payments.create({ ...payment, invoicePath: null }));
   }
 
   public async list(

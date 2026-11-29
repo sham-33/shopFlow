@@ -1,3 +1,9 @@
+import {
+  createEvent,
+  type EventEnvelope,
+  EventType,
+  type OrderPaymentRequestedPayload,
+} from '@app/contracts';
 import { PaymentMethod, PaymentStatus } from '../../src/domain/enums.js';
 import { Payment } from '../../src/entities/payment.entity.js';
 import { Wallet } from '../../src/entities/wallet.entity.js';
@@ -36,4 +42,22 @@ export function aPayment(overrides: Partial<Payment> = {}): Payment {
     updatedAt: AT,
     ...overrides,
   });
+}
+
+/** An OrderPaymentRequested, as the order service writes it: ₹1,079.09 by WALLET by default. */
+export function aPaymentRequest(
+  overrides: Partial<OrderPaymentRequestedPayload> = {},
+): EventEnvelope<EventType.ORDER_PAYMENT_REQUESTED> {
+  return createEvent(
+    EventType.ORDER_PAYMENT_REQUESTED,
+    {
+      orderId: ORDER_ID,
+      customerId: CUSTOMER_ID,
+      amount: 1079.09,
+      currency: 'INR',
+      paymentMethod: PaymentMethod.WALLET,
+      ...overrides,
+    },
+    { correlationId: 'c-91ab', causationId: '9e0f1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b' },
+  );
 }

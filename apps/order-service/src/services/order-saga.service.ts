@@ -75,6 +75,27 @@ export class OrderSagaService {
   }
 
   /**
+   * Paid: the order is confirmed, and the inventory service is told to turn
+   * the reservation into a sale. A payment that completes after the customer
+   * cancelled is skipped here; the payment service refunds it on
+   * OrderCancelled.
+   *
+   * @returns false if this event was already handled.
+   */
+  public paymentCompleted(event: EventEnvelope<EventType.PAYMENT_COMPLETED>): Promise<boolean> {
+    return this.advance(
+      event,
+      event.payload.orderId,
+      { to: OrderStatus.CONFIRMED, reason: STATUS_CHANGE_REASONS.PAID },
+      (order, manager) =>
+        this.outbox.add(
+          manager,
+          createEvent(EventType.ORDER_CONFIRMED, { orderId: order.id }, causedBy(event)),
+        ),
+    );
+  }
+
+  /**
    * Moves the order to `change.to` and runs `after`, in one transaction with
    * the processed_events record.
    *

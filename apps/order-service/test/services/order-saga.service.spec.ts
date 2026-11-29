@@ -9,6 +9,7 @@ import { OrderChangedConcurrentlyException } from '../../src/exceptions/order-ch
 import type { OrderRepository } from '../../src/repository/order.repository.js';
 import { OrderSagaService } from '../../src/services/order-saga.service.js';
 import { CUSTOMER_ID, ORDER_ID, anOrder } from '../builders/order.builder.js';
+import { aPaymentCompleted } from '../builders/payment-events.builder.js';
 import { aStockReservationFailed, aStockReserved } from '../builders/stock-events.builder.js';
 
 describe('OrderSagaService', () => {
@@ -60,13 +61,21 @@ describe('OrderSagaService', () => {
     {
       name: 'StockReserved',
       handle: (s: OrderSagaService): Promise<boolean> => s.stockReserved(aStockReserved()),
+      from: OrderStatus.PENDING,
       to: OrderStatus.AWAITING_PAYMENT,
     },
     {
       name: 'StockReservationFailed',
       handle: (s: OrderSagaService): Promise<boolean> =>
         s.stockReservationFailed(aStockReservationFailed()),
+      from: OrderStatus.PENDING,
       to: OrderStatus.FAILED,
+    },
+    {
+      name: 'PaymentCompleted',
+      handle: (s: OrderSagaService): Promise<boolean> => s.paymentCompleted(aPaymentCompleted()),
+      from: OrderStatus.AWAITING_PAYMENT,
+      to: OrderStatus.CONFIRMED,
     },
   ];
 
@@ -162,7 +171,55 @@ describe('OrderSagaService', () => {
     });
   });
 
-  describe.each(answers)('$name, like every answer', ({ handle, to }) => {
+  describe('paymentCompleted', () => {
+    beforeEach(() => {
+      orders.findById.mockResolvedValue(
+        anOrder({ status: OrderStatus.AWAITING_PAYMENT, version: 2 }),
+      );
+    });
+
+    it('moves the AWAITING_PAYMENT order to CONFIRMED', async () => {
+      expect(await service.paymentCompleted(aPaymentCompleted())).toBe(true);
+
+      expect(orders.changeStatus).toHaveBeenCalledExactlyOnceWith(
+        ORDER_ID,
+        2,
+        OrderStatus.AWAITING_PAYMENT,
+        { to: OrderStatus.CONFIRMED, reason: 'Payment completed' },
+        manager,
+      );
+    });
+
+    it('writes OrderConfirmed in the same transaction, caused by PaymentCompleted', async () => {
+      const paymentCompleted = aPaymentCompleted();
+
+      await service.paymentCompleted(paymentCompleted);
+
+      expect(addToOutbox).toHaveBeenCalledExactlyOnceWith(manager, expect.anything());
+      expect(eventsWritten()[0]).toMatchObject({
+        eventType: EventType.ORDER_CONFIRMED,
+        aggregateId: ORDER_ID,
+        correlationId: 'c-91ab',
+        causationId: paymentCompleted.eventId,
+        payload: { orderId: ORDER_ID },
+      });
+    });
+
+    it('skips a payment that completed after the customer cancelled; the refund follows from OrderCancelled', async () => {
+      orders.findById.mockResolvedValue(anOrder({ status: OrderStatus.CANCELLED }));
+
+      expect(await service.paymentCompleted(aPaymentCompleted())).toBe(true);
+
+      expect(orders.changeStatus).not.toHaveBeenCalled();
+      expect(addToOutbox).not.toHaveBeenCalled();
+    });
+  });
+
+  describe.each(answers)('$name, like every answer', ({ handle, from, to }) => {
+    beforeEach(() => {
+      orders.findById.mockResolvedValue(anOrder({ status: from }));
+    });
+
     it('does nothing for an event it has already handled, and says so', async () => {
       run.mockResolvedValue(false);
 
@@ -172,23 +229,20 @@ describe('OrderSagaService', () => {
       expect(addToOutbox).not.toHaveBeenCalled();
     });
 
-    it.each([
-      OrderStatus.CANCELLED,
-      OrderStatus.AWAITING_PAYMENT,
-      OrderStatus.CONFIRMED,
-      OrderStatus.FAILED,
-      OrderStatus.REFUNDED,
-    ])('skips an order that is already %s, logging why, instead of failing', async (status) => {
-      orders.findById.mockResolvedValue(anOrder({ status }));
+    it.each(Object.values(OrderStatus).filter((status) => status !== from))(
+      'skips an order that is already %s, logging why, instead of failing',
+      async (status) => {
+        orders.findById.mockResolvedValue(anOrder({ status }));
 
-      expect(await handle(service)).toBe(true);
+        expect(await handle(service)).toBe(true);
 
-      expect(orders.changeStatus).not.toHaveBeenCalled();
-      expect(addToOutbox).not.toHaveBeenCalled();
-      expect(Logger.prototype.warn).toHaveBeenCalledWith(
-        expect.stringContaining(`it is ${status} and cannot become ${to}`),
-      );
-    });
+        expect(orders.changeStatus).not.toHaveBeenCalled();
+        expect(addToOutbox).not.toHaveBeenCalled();
+        expect(Logger.prototype.warn).toHaveBeenCalledWith(
+          expect.stringContaining(`it is ${status} and cannot become ${to}`),
+        );
+      },
+    );
 
     it('fails, writing nothing, when the order changed after it was read, so the message is read again', async () => {
       orders.changeStatus.mockResolvedValue(false);

@@ -55,3 +55,11 @@ export const CARD_LIMIT_PAISE = 10_000_000;
 
 /** UPI_FAILURE_RATE outside production when it is not set: 1 charge in 10 is declined. */
 export const DEFAULT_UPI_FAILURE_RATE = '0.1';
+
+// Messaging
+
+/** Names under which this service records the events it has handled (processed_events). */
+export const CONSUMER_NAMES = {
+  /** Charges each OrderPaymentRequested. */
+  CHARGE: 'payment-service.charge',
+} as const;

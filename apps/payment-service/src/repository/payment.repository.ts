@@ -1,6 +1,19 @@
 import type { PageRequest } from '@app/common';
 import type { EntityManager } from 'typeorm';
+import type { PaymentMethod, PaymentStatus } from '../domain/enums.js';
 import type { Payment } from '../entities/payment.entity.js';
+
+/** What to store for a new payment. Money in paise. */
+export interface NewPayment {
+  orderId: string;
+  customerId: string;
+  amountPaise: number;
+  currency: string;
+  method: PaymentMethod;
+  status: PaymentStatus;
+  /** Set exactly when the status is FAILED. */
+  failureReason: string | null;
+}
 
 export interface PaymentFilter {
   orderId?: string;
@@ -12,6 +25,12 @@ export interface PaymentFilter {
  */
 export interface PaymentRepository {
   findById(id: string, manager?: EntityManager): Promise<Payment | null>;
+
+  /** The order's payment, or null. An order has at most one (uq_payments_order_id). */
+  findByOrderId(orderId: string, manager?: EntityManager): Promise<Payment | null>;
+
+  /** Inserts the payment and returns it with its ID and times. */
+  insert(payment: NewPayment, manager?: EntityManager): Promise<Payment>;
 
   /** One page of payments, newest first. */
   list(filter: PaymentFilter, page: PageRequest): Promise<{ items: Payment[]; totalItems: number }>;

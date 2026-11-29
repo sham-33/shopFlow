@@ -104,11 +104,11 @@ curl -X POST localhost:3001/api/v1/orders \
   -d '{"customerId":"11111111-1111-4111-8111-111111111111","paymentMethod":"WALLET","items":[{"productId":"a1000000-0000-4000-8000-000000000001","quantity":2}]}'
 ```
 
-Placing an order also sends `OrderCreated`. The inventory service then reserves every line of the order or none of them, and answers with `StockReserved` or `StockReservationFailed` (which lists the short items). `GET /api/v1/products/:id` on port 3002 shows the units moving from `available` to `reserved`, and the `stock_reservations` table in `inventory_db` shows which order holds them. The order then moves on by itself: to AWAITING_PAYMENT (and sends `OrderPaymentRequested`) or to FAILED. `GET /api/v1/orders/:id` shows each move in `history`.
+Placing an order also sends `OrderCreated`. The inventory service then reserves every line of the order or none of them, and answers with `StockReserved` or `StockReservationFailed` (which lists the short items). `GET /api/v1/products/:id` on port 3002 shows the units moving from `available` to `reserved`, and the `stock_reservations` table in `inventory_db` shows which order holds them. The order then moves on by itself: to AWAITING_PAYMENT (and sends `OrderPaymentRequested`) or to FAILED. The payment service charges it and answers `PaymentCompleted`, which confirms the order, or `PaymentFailed`. `GET /api/v1/orders/:id` shows each move in `history`; for a WALLET order, top up the customer's wallet first (see [Payment API](#payment-api)).
 
 ## Payment API
 
-Runs on port 3003 (`npm run start:dev -- payment-service`). Payments are created by the order flow, when an order asks to be paid, not through the API.
+Runs on port 3003 (`npm run start:dev -- payment-service`). Payments are not created through the API. When an order asks to be paid (`OrderPaymentRequested`), the service charges it through the gateway for its method, stores the payment as COMPLETED or FAILED, and answers `PaymentCompleted` or `PaymentFailed`, all in one transaction. An order is charged at most once. A free order (₹0, a 100% coupon) completes without a gateway.
 
 | Method and path                              | What it does                                                 |
 | -------------------------------------------- | ------------------------------------------------------------ |
@@ -140,10 +140,10 @@ Every request gets a correlation ID: send your own in `X-Correlation-Id`, or rea
 
 ```bash
 curl -X POST localhost:3001/api/v1/orders -H 'X-Correlation-Id: journey-1' ...   # place an order
-grep journey-1 order.log inventory.log   # logs saved from each service, e.g. npm run start:dev -- order-service | tee order.log
+grep journey-1 order.log inventory.log payment.log   # logs saved from each service, e.g. npm run start:dev -- order-service | tee order.log
 ```
 
-In AKHQ (http://localhost:8080), open the `orders.events` and `inventory.events` topics, go to Data, and search by header value `journey-1`, or by key (the order ID). An order's events all share its ID as key, so they sit in one partition, in order. Each event's `causationId` names the event that caused it: `OrderCreated`, then `StockReserved`, then `OrderPaymentRequested`.
+In AKHQ (http://localhost:8080), open the `orders.events`, `inventory.events` and `payments.events` topics, go to Data, and search by header value `journey-1`, or by key (the order ID). An order's events all share its ID as key, so they sit in one partition, in order. Each event's `causationId` names the event that caused it: `OrderCreated`, then `StockReserved`, `OrderPaymentRequested`, `PaymentCompleted` and `OrderConfirmed`.
 
 ## Database migrations
 

@@ -4,10 +4,10 @@ import {
   type TestDatabase,
 } from '../../../../libs/common/test/helpers/test-database.js';
 import { paymentDatabaseConfig } from '../../src/config/database.config.js';
-import { PaymentStatus } from '../../src/domain/enums.js';
+import { PaymentMethod, PaymentStatus } from '../../src/domain/enums.js';
 import { Payment } from '../../src/entities/payment.entity.js';
 import { TypeOrmPaymentRepository } from '../../src/repository/typeorm-payment.repository.js';
-import { aPayment } from '../builders/payment.builder.js';
+import { CUSTOMER_ID, aPayment } from '../builders/payment.builder.js';
 
 const ORDER_1 = '01000000-0000-4000-8000-000000000001';
 const ORDER_2 = '02000000-0000-4000-8000-000000000002';
@@ -63,6 +63,33 @@ describe('TypeOrmPaymentRepository (Postgres)', () => {
     expect(forOrder.items.map(({ id }) => id)).toEqual([first.id]);
     expect(all).toMatchObject({ totalItems: 2 });
     expect(all.items.map(({ id }) => id)).toEqual([second.id, first.id]);
+  });
+
+  it('inserts a payment and finds it by its order', async () => {
+    const inserted = await payments.insert({
+      orderId: ORDER_1,
+      customerId: CUSTOMER_ID,
+      amountPaise: 107909,
+      currency: 'INR',
+      method: PaymentMethod.UPI,
+      status: PaymentStatus.FAILED,
+      failureReason: 'DECLINED',
+    });
+
+    expect(inserted.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(inserted.createdAt).toBeInstanceOf(Date);
+    expect(await payments.findByOrderId(ORDER_1)).toMatchObject({
+      id: inserted.id,
+      amountPaise: 107909,
+      method: PaymentMethod.UPI,
+      status: PaymentStatus.FAILED,
+      failureReason: 'DECLINED',
+      invoicePath: null,
+    });
+  });
+
+  it('finds no payment for an order that has none', async () => {
+    expect(await payments.findByOrderId(ORDER_2)).toBeNull();
   });
 
   describe('database guards', () => {

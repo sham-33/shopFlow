@@ -2,6 +2,7 @@ import { CommonModule, HealthModule } from '@app/common';
 import { MessagingModule } from '@app/messaging';
 import { Module } from '@nestjs/common';
 import { SERVICE_NAME } from './constants.js';
+import { OrderPaymentRequestedHandler } from './messaging/handlers/order-payment-requested.handler.js';
 import { DatabaseModule } from './modules/database.module.js';
 import { PaymentsModule } from './modules/payments.module.js';
 import { WalletsModule } from './modules/wallets.module.js';
@@ -11,8 +12,11 @@ import { WalletsModule } from './modules/wallets.module.js';
     CommonModule.forRoot({ serviceName: SERVICE_NAME }),
     DatabaseModule,
     HealthModule,
-    // No handlers yet: OrderPaymentRequested and OrderCancelled come with the gateways.
-    MessagingModule.forRoot({ serviceName: SERVICE_NAME }),
+    MessagingModule.forRoot({
+      serviceName: SERVICE_NAME,
+      imports: [PaymentsModule],
+      handlers: [OrderPaymentRequestedHandler],
+    }),
     PaymentsModule,
     WalletsModule,
   ],
