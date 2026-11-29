@@ -45,4 +45,8 @@ export const PRODUCT_ID_PARAM = { name: 'id', description: 'Product ID', format:
 export const CONSUMER_NAMES = {
   /** Reserves stock for each OrderCreated. */
   STOCK_RESERVATION: 'inventory-service.stock-reservation',
+  /** Sells the reserved stock of each OrderConfirmed. */
+  STOCK_COMMIT: 'inventory-service.stock-commit',
+  /** Gives back the stock of each OrderCancelled. */
+  STOCK_RELEASE: 'inventory-service.stock-release',
 } as const;

@@ -3,13 +3,17 @@ import type { IdempotentConsumer, OutboxService } from '@app/messaging';
 import { Logger } from '@nestjs/common';
 import type { DataSource, EntityManager } from 'typeorm';
 import type { Mocked } from 'vitest';
-import { OrderStatus, PaymentMethod } from '../../src/domain/enums.js';
+import { CancelReason, OrderStatus, PaymentMethod } from '../../src/domain/enums.js';
 import { OrderStateMachine } from '../../src/domain/order-state-machine.js';
 import { OrderChangedConcurrentlyException } from '../../src/exceptions/order-changed-concurrently.exception.js';
 import type { OrderRepository } from '../../src/repository/order.repository.js';
 import { OrderSagaService } from '../../src/services/order-saga.service.js';
 import { CUSTOMER_ID, ORDER_ID, anOrder } from '../builders/order.builder.js';
-import { aPaymentCompleted } from '../builders/payment-events.builder.js';
+import {
+  aPaymentCompleted,
+  aPaymentFailed,
+  aPaymentRefunded,
+} from '../builders/payment-events.builder.js';
 import { aStockReservationFailed, aStockReserved } from '../builders/stock-events.builder.js';
 
 describe('OrderSagaService', () => {
@@ -76,6 +80,18 @@ describe('OrderSagaService', () => {
       handle: (s: OrderSagaService): Promise<boolean> => s.paymentCompleted(aPaymentCompleted()),
       from: OrderStatus.AWAITING_PAYMENT,
       to: OrderStatus.CONFIRMED,
+    },
+    {
+      name: 'PaymentFailed',
+      handle: (s: OrderSagaService): Promise<boolean> => s.paymentFailed(aPaymentFailed()),
+      from: OrderStatus.AWAITING_PAYMENT,
+      to: OrderStatus.CANCELLED,
+    },
+    {
+      name: 'PaymentRefunded',
+      handle: (s: OrderSagaService): Promise<boolean> => s.paymentRefunded(aPaymentRefunded()),
+      from: OrderStatus.CANCELLED,
+      to: OrderStatus.REFUNDED,
     },
   ];
 
@@ -211,6 +227,71 @@ describe('OrderSagaService', () => {
       expect(await service.paymentCompleted(aPaymentCompleted())).toBe(true);
 
       expect(orders.changeStatus).not.toHaveBeenCalled();
+      expect(addToOutbox).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('paymentFailed', () => {
+    beforeEach(() => {
+      orders.findById.mockResolvedValue(
+        anOrder({ status: OrderStatus.AWAITING_PAYMENT, version: 2 }),
+      );
+    });
+
+    it('cancels the AWAITING_PAYMENT order for PAYMENT_FAILED, recording why the payment failed', async () => {
+      expect(await service.paymentFailed(aPaymentFailed('LIMIT_EXCEEDED'))).toBe(true);
+
+      expect(orders.changeStatus).toHaveBeenCalledExactlyOnceWith(
+        ORDER_ID,
+        2,
+        OrderStatus.AWAITING_PAYMENT,
+        {
+          to: OrderStatus.CANCELLED,
+          cancelReason: CancelReason.PAYMENT_FAILED,
+          reason: 'Payment failed: LIMIT_EXCEEDED',
+        },
+        manager,
+      );
+    });
+
+    it('writes OrderCancelled for PAYMENT_FAILED, caused by PaymentFailed, so the stock is released', async () => {
+      const paymentFailed = aPaymentFailed();
+
+      await service.paymentFailed(paymentFailed);
+
+      expect(addToOutbox).toHaveBeenCalledExactlyOnceWith(manager, expect.anything());
+      expect(eventsWritten()[0]).toMatchObject({
+        eventType: EventType.ORDER_CANCELLED,
+        aggregateId: ORDER_ID,
+        correlationId: 'c-91ab',
+        causationId: paymentFailed.eventId,
+        payload: { orderId: ORDER_ID, reason: CancelReason.PAYMENT_FAILED },
+      });
+    });
+
+    it('leaves an order the customer cancelled meanwhile as it is: its OrderCancelled is already out', async () => {
+      orders.findById.mockResolvedValue(anOrder({ status: OrderStatus.CANCELLED }));
+
+      await service.paymentFailed(aPaymentFailed());
+
+      expect(orders.changeStatus).not.toHaveBeenCalled();
+      expect(addToOutbox).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('paymentRefunded', () => {
+    it('moves the CANCELLED order to REFUNDED, writing no event', async () => {
+      orders.findById.mockResolvedValue(anOrder({ status: OrderStatus.CANCELLED, version: 3 }));
+
+      expect(await service.paymentRefunded(aPaymentRefunded())).toBe(true);
+
+      expect(orders.changeStatus).toHaveBeenCalledExactlyOnceWith(
+        ORDER_ID,
+        3,
+        OrderStatus.CANCELLED,
+        { to: OrderStatus.REFUNDED, reason: 'Payment refunded' },
+        manager,
+      );
       expect(addToOutbox).not.toHaveBeenCalled();
     });
   });

@@ -17,6 +17,26 @@ export interface StockRepository {
    */
   reserve(productId: string, quantity: number, manager?: EntityManager): Promise<boolean>;
 
+  /**
+   * The order was paid: `quantity` reserved units are sold and leave
+   * `reserved_qty` (reserved_qty = reserved_qty - n WHERE reserved_qty >= n).
+   * Returns false, changing nothing, if fewer units are reserved.
+   */
+  commitReserved(productId: string, quantity: number, manager?: EntityManager): Promise<boolean>;
+
+  /**
+   * The order was cancelled before it was paid: `quantity` reserved units go
+   * back to `available_qty`. Returns false, changing nothing, if fewer units
+   * are reserved.
+   */
+  releaseReserved(productId: string, quantity: number, manager?: EntityManager): Promise<boolean>;
+
+  /**
+   * A paid order was cancelled: `quantity` sold units go back to
+   * `available_qty`. Returns false if the product has no stock row.
+   */
+  returnSold(productId: string, quantity: number, manager?: EntityManager): Promise<boolean>;
+
   /** `available_qty` by product ID. Products without a stock row are left out. */
   availableQuantities(productIds: string[], manager?: EntityManager): Promise<Map<string, number>>;
 }

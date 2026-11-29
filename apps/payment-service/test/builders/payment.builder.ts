@@ -1,4 +1,5 @@
 import {
+  CancelReason,
   createEvent,
   type EventEnvelope,
   EventType,
@@ -59,5 +60,16 @@ export function aPaymentRequest(
       ...overrides,
     },
     { correlationId: 'c-91ab', causationId: '9e0f1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b' },
+  );
+}
+
+/** ORDER_ID was cancelled, by the customer by default. */
+export function anOrderCancelled(
+  reason = CancelReason.CUSTOMER_REQUEST,
+): EventEnvelope<EventType.ORDER_CANCELLED> {
+  return createEvent(
+    EventType.ORDER_CANCELLED,
+    { orderId: ORDER_ID, reason },
+    { correlationId: 'c-91ab', causationId: null },
   );
 }

@@ -53,6 +53,8 @@ export const STATUS_CHANGE_REASONS = {
   STOCK_RESERVED: 'Stock reserved',
   OUT_OF_STOCK: 'Not enough stock',
   PAID: 'Payment completed',
+  PAYMENT_FAILED: 'Payment failed',
+  REFUNDED: 'Payment refunded',
 } as const;
 
 // Coupons
@@ -67,6 +69,6 @@ export const COUPON_CODE_PATTERN_MESSAGE = 'couponCode must be 3-20 letters and 
 export const CONSUMER_NAMES = {
   /** Keeps product_catalog in step with ProductUpdated events. */
   CATALOG_SYNC: 'order-service.catalog-sync',
-  /** Moves orders on when another service answers: stock reserved or not, payment completed. */
+  /** Moves orders on when another service answers: stock reserved or not, payment completed, failed or refunded. */
   ORDER_STATUS: 'order-service.order-status',
 } as const;

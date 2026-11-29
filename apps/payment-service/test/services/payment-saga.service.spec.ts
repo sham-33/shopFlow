@@ -14,12 +14,14 @@ import {
   PAYMENT_ID,
   aPayment,
   aPaymentRequest,
+  anOrderCancelled,
 } from '../builders/payment.builder.js';
 
 describe('PaymentSagaService', () => {
   const manager = { name: 'transaction manager' } as unknown as EntityManager;
   let payments: Mocked<PaymentRepository>;
   let charge: ReturnType<typeof vi.fn<PaymentGateway['charge']>>;
+  let refund: ReturnType<typeof vi.fn<PaymentGateway['refund']>>;
   let forMethod: ReturnType<typeof vi.fn<PaymentGatewayFactory['forMethod']>>;
   let addToOutbox: ReturnType<typeof vi.fn<OutboxService['add']>>;
   let run: ReturnType<typeof vi.fn<IdempotentConsumer['run']>>;
@@ -42,13 +44,11 @@ describe('PaymentSagaService', () => {
       insert: vi.fn<PaymentRepository['insert']>((payment: NewPayment) =>
         Promise.resolve(aPayment({ ...payment, id: PAYMENT_ID })),
       ),
+      markRefunded: vi.fn<PaymentRepository['markRefunded']>().mockResolvedValue(true),
     };
     charge = vi.fn<PaymentGateway['charge']>().mockResolvedValue({ charged: true });
-    forMethod = vi.fn<PaymentGatewayFactory['forMethod']>((method) => ({
-      method,
-      charge,
-      refund: vi.fn(),
-    }));
+    refund = vi.fn<PaymentGateway['refund']>().mockResolvedValue(undefined);
+    forMethod = vi.fn<PaymentGatewayFactory['forMethod']>((method) => ({ method, charge, refund }));
     addToOutbox = vi.fn<OutboxService['add']>().mockResolvedValue(undefined);
     // A first delivery: runs the work, as IdempotentConsumer does.
     run = vi
@@ -219,6 +219,98 @@ describe('PaymentSagaService', () => {
       addToOutbox.mockRejectedValue(failure);
 
       await expect(service.chargeOrder(aPaymentRequest())).rejects.toBe(failure);
+    });
+  });
+
+  describe('refundOrder', () => {
+    const paid = aPayment({ method: PaymentMethod.CARD, amountPaise: 107909 });
+
+    beforeEach(() => {
+      payments.findByOrderId.mockResolvedValue(paid);
+    });
+
+    it("gives a completed payment back through its method's gateway, in the transaction", async () => {
+      expect(await service.refundOrder(anOrderCancelled())).toBe(true);
+
+      expect(payments.findByOrderId).toHaveBeenCalledWith(ORDER_ID, manager);
+      expect(forMethod).toHaveBeenCalledWith(PaymentMethod.CARD);
+      expect(refund).toHaveBeenCalledExactlyOnceWith(paid, manager);
+      expect(payments.markRefunded).toHaveBeenCalledExactlyOnceWith(PAYMENT_ID, manager);
+    });
+
+    it('writes PaymentRefunded with the amount in rupees, caused by OrderCancelled', async () => {
+      const cancelled = anOrderCancelled();
+
+      await service.refundOrder(cancelled);
+
+      expect(addToOutbox).toHaveBeenCalledExactlyOnceWith(manager, expect.anything());
+      expect(eventsWritten()[0]).toMatchObject({
+        eventType: EventType.PAYMENT_REFUNDED,
+        aggregateId: ORDER_ID,
+        causationId: cancelled.eventId,
+        payload: { orderId: ORDER_ID, paymentId: PAYMENT_ID, amount: 1079.09 },
+      });
+    });
+
+    it('refunds a free order without any gateway, so a missing wallet cannot fail it', async () => {
+      payments.findByOrderId.mockResolvedValue(aPayment({ amountPaise: 0 }));
+
+      await service.refundOrder(anOrderCancelled());
+
+      expect(forMethod).not.toHaveBeenCalled();
+      expect(payments.markRefunded).toHaveBeenCalledWith(PAYMENT_ID, manager);
+      expect(eventsWritten()[0]).toMatchObject({ payload: { amount: 0 } });
+    });
+
+    it.each([
+      ['has no payment (cancelled before it was charged)', null],
+      ['was declined', aPayment({ status: PaymentStatus.FAILED, failureReason: 'DECLINED' })],
+      ['was already refunded', aPayment({ status: PaymentStatus.REFUNDED })],
+    ])('refunds nothing for an order whose payment %s', async (_case, payment) => {
+      payments.findByOrderId.mockResolvedValue(payment);
+
+      expect(await service.refundOrder(anOrderCancelled())).toBe(true);
+
+      expect(refund).not.toHaveBeenCalled();
+      expect(payments.markRefunded).not.toHaveBeenCalled();
+      expect(addToOutbox).not.toHaveBeenCalled();
+    });
+
+    it('records the event under its own consumer name, in the transaction', async () => {
+      const cancelled = anOrderCancelled();
+
+      await service.refundOrder(cancelled);
+
+      expect(run).toHaveBeenCalledWith(
+        manager,
+        'payment-service.refund',
+        cancelled.eventId,
+        expect.any(Function),
+      );
+    });
+
+    it('fails, writing nothing, when the payment stopped being COMPLETED in the meantime', async () => {
+      payments.markRefunded.mockResolvedValue(false);
+
+      await expect(service.refundOrder(anOrderCancelled())).rejects.toThrow(
+        `Payment ${PAYMENT_ID} changed while being refunded`,
+      );
+      expect(addToOutbox).not.toHaveBeenCalled();
+    });
+
+    it('passes on a gateway error, marking nothing, so the message is read again', async () => {
+      const failure = new Error('wallet missing');
+      refund.mockRejectedValue(failure);
+
+      await expect(service.refundOrder(anOrderCancelled())).rejects.toBe(failure);
+      expect(payments.markRefunded).not.toHaveBeenCalled();
+    });
+
+    it('does nothing for an event it has already handled', async () => {
+      run.mockResolvedValue(false);
+
+      expect(await service.refundOrder(anOrderCancelled())).toBe(false);
+      expect(refund).not.toHaveBeenCalled();
     });
   });
 });

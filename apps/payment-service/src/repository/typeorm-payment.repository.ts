@@ -1,6 +1,7 @@
 import { type PageRequest, toSkipTake } from '@app/common';
 import { Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager, type Repository } from 'typeorm';
+import { PaymentStatus } from '../domain/enums.js';
 import { Payment } from '../entities/payment.entity.js';
 import type { NewPayment, PaymentFilter, PaymentRepository } from './payment.repository.js';
 
@@ -19,6 +20,14 @@ export class TypeOrmPaymentRepository implements PaymentRepository {
   public insert(payment: NewPayment, manager?: EntityManager): Promise<Payment> {
     const payments = this.payments(manager);
     return payments.save(payments.create({ ...payment, invoicePath: null }));
+  }
+
+  public async markRefunded(id: string, manager?: EntityManager): Promise<boolean> {
+    const result = await this.payments(manager).update(
+      { id, status: PaymentStatus.COMPLETED },
+      { status: PaymentStatus.REFUNDED },
+    );
+    return (result.affected ?? 0) > 0;
   }
 
   public async list(

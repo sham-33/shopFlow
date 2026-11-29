@@ -92,6 +92,25 @@ describe('TypeOrmPaymentRepository (Postgres)', () => {
     expect(await payments.findByOrderId(ORDER_2)).toBeNull();
   });
 
+  it('marks a completed payment refunded, once', async () => {
+    const saved = await save({ orderId: ORDER_1 });
+
+    expect(await payments.markRefunded(saved.id)).toBe(true);
+    expect(await payments.markRefunded(saved.id)).toBe(false);
+    expect((await payments.findById(saved.id))?.status).toBe(PaymentStatus.REFUNDED);
+  });
+
+  it('never marks a failed payment refunded', async () => {
+    const failed = await save({
+      orderId: ORDER_1,
+      status: PaymentStatus.FAILED,
+      failureReason: 'DECLINED',
+    });
+
+    expect(await payments.markRefunded(failed.id)).toBe(false);
+    expect((await payments.findById(failed.id))?.status).toBe(PaymentStatus.FAILED);
+  });
+
   describe('database guards', () => {
     it('never stores a second payment for one order', async () => {
       await save({ orderId: ORDER_1 });

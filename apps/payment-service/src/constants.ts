@@ -62,4 +62,6 @@ export const DEFAULT_UPI_FAILURE_RATE = '0.1';
 export const CONSUMER_NAMES = {
   /** Charges each OrderPaymentRequested. */
   CHARGE: 'payment-service.charge',
+  /** Refunds the completed payment of each OrderCancelled. */
+  REFUND: 'payment-service.refund',
 } as const;

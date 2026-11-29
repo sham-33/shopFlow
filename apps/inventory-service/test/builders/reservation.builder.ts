@@ -1,4 +1,5 @@
 import {
+  CancelReason,
   createEvent,
   type EventEnvelope,
   EventType,
@@ -54,4 +55,24 @@ export function aReservation(overrides: Partial<StockReservation> = {}): StockRe
     updatedAt: new Date('2026-11-27T10:00:00.000Z'),
     ...overrides,
   });
+}
+
+/** ORDER_ID was paid. */
+export function anOrderConfirmed(): EventEnvelope<EventType.ORDER_CONFIRMED> {
+  return createEvent(
+    EventType.ORDER_CONFIRMED,
+    { orderId: ORDER_ID },
+    { correlationId: 'c-91ab', causationId: '5c4d3e2f-1a0b-4c9d-8e7f-6a5b4c3d2e1f' },
+  );
+}
+
+/** ORDER_ID was cancelled, by the customer by default. */
+export function anOrderCancelled(
+  reason = CancelReason.CUSTOMER_REQUEST,
+): EventEnvelope<EventType.ORDER_CANCELLED> {
+  return createEvent(
+    EventType.ORDER_CANCELLED,
+    { orderId: ORDER_ID, reason },
+    { correlationId: 'c-91ab', causationId: null },
+  );
 }

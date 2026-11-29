@@ -3,7 +3,7 @@ import { IdempotentConsumer, OutboxService } from '@app/messaging';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 import { CONSUMER_NAMES, STATUS_CHANGE_REASONS } from '../constants.js';
-import { OrderStatus } from '../domain/enums.js';
+import { CancelReason, OrderStatus } from '../domain/enums.js';
 import { OrderStateMachine } from '../domain/order-state-machine.js';
 import type { Order } from '../entities/order.entity.js';
 import { OrderChangedConcurrentlyException } from '../exceptions/order-changed-concurrently.exception.js';
@@ -43,6 +43,7 @@ export class OrderSagaService {
     return this.advance(
       event,
       event.payload.orderId,
+      OrderStatus.PENDING,
       {
         to: OrderStatus.AWAITING_PAYMENT,
         reason: STATUS_CHANGE_REASONS.STOCK_RESERVED,
@@ -68,7 +69,7 @@ export class OrderSagaService {
   public stockReservationFailed(
     event: EventEnvelope<EventType.STOCK_RESERVATION_FAILED>,
   ): Promise<boolean> {
-    return this.advance(event, event.payload.orderId, {
+    return this.advance(event, event.payload.orderId, OrderStatus.PENDING, {
       to: OrderStatus.FAILED,
       reason: STATUS_CHANGE_REASONS.OUT_OF_STOCK,
     });
@@ -86,6 +87,7 @@ export class OrderSagaService {
     return this.advance(
       event,
       event.payload.orderId,
+      OrderStatus.AWAITING_PAYMENT,
       { to: OrderStatus.CONFIRMED, reason: STATUS_CHANGE_REASONS.PAID },
       (order, manager) =>
         this.outbox.add(
@@ -96,11 +98,53 @@ export class OrderSagaService {
   }
 
   /**
-   * Moves the order to `change.to` and runs `after`, in one transaction with
-   * the processed_events record.
+   * The charge was declined: the order is cancelled, and OrderCancelled tells
+   * the inventory service to release the stock. There is nothing to refund.
    *
-   * - An answer the order can no longer take (it was cancelled meanwhile) is
-   *   logged and skipped: retrying would never make it valid.
+   * @returns false if this event was already handled.
+   */
+  public paymentFailed(event: EventEnvelope<EventType.PAYMENT_FAILED>): Promise<boolean> {
+    return this.advance(
+      event,
+      event.payload.orderId,
+      OrderStatus.AWAITING_PAYMENT,
+      {
+        to: OrderStatus.CANCELLED,
+        cancelReason: CancelReason.PAYMENT_FAILED,
+        reason: `${STATUS_CHANGE_REASONS.PAYMENT_FAILED}: ${event.payload.reason}`,
+      },
+      (order, manager) =>
+        this.outbox.add(
+          manager,
+          createEvent(
+            EventType.ORDER_CANCELLED,
+            { orderId: order.id, reason: CancelReason.PAYMENT_FAILED },
+            causedBy(event),
+          ),
+        ),
+    );
+  }
+
+  /**
+   * A cancelled order's payment was given back: the order ends REFUNDED.
+   *
+   * @returns false if this event was already handled.
+   */
+  public paymentRefunded(event: EventEnvelope<EventType.PAYMENT_REFUNDED>): Promise<boolean> {
+    return this.advance(event, event.payload.orderId, OrderStatus.CANCELLED, {
+      to: OrderStatus.REFUNDED,
+      reason: STATUS_CHANGE_REASONS.REFUNDED,
+    });
+  }
+
+  /**
+   * Moves the order from `from` to `change.to` and runs `after`, in one
+   * transaction with the processed_events record.
+   *
+   * - An answer for an order that is not in `from` (it was cancelled
+   *   meanwhile) is logged and skipped: retrying would never make it valid.
+   *   Naming `from` matters where the state machine allows more: it lets a
+   *   CONFIRMED order be cancelled, but PaymentFailed must never do that.
    * - If the order changes between the read and the update, this throws, so
    *   everything rolls back and the message is read again. The next attempt
    *   sees the new status and decides again.
@@ -108,6 +152,7 @@ export class OrderSagaService {
   private advance(
     event: EventEnvelope,
     orderId: string,
+    from: OrderStatus,
     change: StatusChange,
     after?: AfterChange,
   ): Promise<boolean> {
@@ -122,7 +167,7 @@ export class OrderSagaService {
           );
           return;
         }
-        if (!this.stateMachine.canMove(order.status, change.to)) {
+        if (order.status !== from || !this.stateMachine.canMove(from, change.to)) {
           this.logger.warn(
             `Skipped ${event.eventType} for order ${orderId}: it is ${order.status} and cannot become ${change.to}`,
           );

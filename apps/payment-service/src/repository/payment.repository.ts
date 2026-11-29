@@ -32,6 +32,12 @@ export interface PaymentRepository {
   /** Inserts the payment and returns it with its ID and times. */
   insert(payment: NewPayment, manager?: EntityManager): Promise<Payment>;
 
+  /**
+   * Marks a COMPLETED payment REFUNDED, in one conditional UPDATE. Returns
+   * false, changing nothing, if it is no longer COMPLETED.
+   */
+  markRefunded(id: string, manager?: EntityManager): Promise<boolean>;
+
   /** One page of payments, newest first. */
   list(filter: PaymentFilter, page: PageRequest): Promise<{ items: Payment[]; totalItems: number }>;
 }

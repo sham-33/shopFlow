@@ -104,7 +104,9 @@ curl -X POST localhost:3001/api/v1/orders \
   -d '{"customerId":"11111111-1111-4111-8111-111111111111","paymentMethod":"WALLET","items":[{"productId":"a1000000-0000-4000-8000-000000000001","quantity":2}]}'
 ```
 
-Placing an order also sends `OrderCreated`. The inventory service then reserves every line of the order or none of them, and answers with `StockReserved` or `StockReservationFailed` (which lists the short items). `GET /api/v1/products/:id` on port 3002 shows the units moving from `available` to `reserved`, and the `stock_reservations` table in `inventory_db` shows which order holds them. The order then moves on by itself: to AWAITING_PAYMENT (and sends `OrderPaymentRequested`) or to FAILED. The payment service charges it and answers `PaymentCompleted`, which confirms the order, or `PaymentFailed`. `GET /api/v1/orders/:id` shows each move in `history`; for a WALLET order, top up the customer's wallet first (see [Payment API](#payment-api)).
+Placing an order also sends `OrderCreated`. The inventory service then reserves every line of the order or none of them, and answers with `StockReserved` or `StockReservationFailed` (which lists the short items). `GET /api/v1/products/:id` on port 3002 shows the units moving from `available` to `reserved`, and the `stock_reservations` table in `inventory_db` shows which order holds them. The order then moves on by itself: to AWAITING_PAYMENT (and sends `OrderPaymentRequested`) or to FAILED. The payment service charges it and answers `PaymentCompleted`, which confirms the order and sells the reserved stock, or `PaymentFailed`, which cancels the order. `GET /api/v1/orders/:id` shows each move in `history`; for a WALLET order, top up the customer's wallet first (see [Payment API](#payment-api)).
+
+Every cancellation, by the customer or for a failed payment, sends `OrderCancelled`, and the other services undo their part. The inventory service gives the stock back (`StockReleased`), whether it was still reserved or already sold. If the order was paid, the payment service refunds it through the same gateway (`PaymentRefunded`) and the order ends REFUNDED.
 
 ## Payment API
 

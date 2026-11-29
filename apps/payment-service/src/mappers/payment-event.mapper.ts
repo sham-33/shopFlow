@@ -1,5 +1,9 @@
 import { paiseToRupees } from '@app/common';
-import type { PaymentCompletedPayload, PaymentFailedPayload } from '@app/contracts';
+import type {
+  PaymentCompletedPayload,
+  PaymentFailedPayload,
+  PaymentRefundedPayload,
+} from '@app/contracts';
 import type { Payment } from '../entities/payment.entity.js';
 
 // Converts payments into event payloads: money in rupees, only what other
@@ -20,4 +24,13 @@ export function toPaymentFailedPayload(payment: Payment): PaymentFailedPayload {
     throw new Error(`Payment ${payment.id} has no failure reason`);
   }
   return { orderId: payment.orderId, reason: payment.failureReason };
+}
+
+/** The order service marks the cancelled order REFUNDED. */
+export function toPaymentRefundedPayload(payment: Payment): PaymentRefundedPayload {
+  return {
+    orderId: payment.orderId,
+    paymentId: payment.id,
+    amount: paiseToRupees(payment.amountPaise),
+  };
 }

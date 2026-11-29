@@ -67,11 +67,16 @@ describe('StockReservationsService', () => {
     stock = {
       reserve: vi.fn<StockRepository['reserve']>(),
       availableQuantities: vi.fn<StockRepository['availableQuantities']>(),
+      commitReserved: vi.fn<StockRepository['commitReserved']>(),
+      releaseReserved: vi.fn<StockRepository['releaseReserved']>(),
+      returnSold: vi.fn<StockRepository['returnSold']>(),
     };
     reservations = {
       insert: vi.fn<StockReservationRepository['insert']>((rows: NewReservation[]) =>
         Promise.resolve(rows.map((row) => aReservation(row))),
       ),
+      findByOrderId: vi.fn<StockReservationRepository['findByOrderId']>(),
+      changeStatus: vi.fn<StockReservationRepository['changeStatus']>(),
     };
     addToOutbox = vi.fn<OutboxService['add']>().mockResolvedValue(undefined);
     // A first delivery: runs the work, as IdempotentConsumer does.

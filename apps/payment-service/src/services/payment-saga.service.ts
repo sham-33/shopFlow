@@ -17,12 +17,14 @@ import { PaymentGatewayFactory } from '../gateways/payment-gateway.factory.js';
 import {
   toPaymentCompletedPayload,
   toPaymentFailedPayload,
+  toPaymentRefundedPayload,
 } from '../mappers/payment-event.mapper.js';
 import { PAYMENT_REPOSITORY, type PaymentRepository } from '../repository/payment.repository.js';
 
 /**
  * The payment service's steps of the Saga (docs/plan.md, section 5): charge
- * an order when asked (refunds come with the compensation step).
+ * an order when asked, and give the money back when a paid order is
+ * cancelled (the undo step).
  */
 @Injectable()
 export class PaymentSagaService {
@@ -87,6 +89,44 @@ export class PaymentSagaService {
         this.logger.log(
           `Payment ${payment.id} for order ${order.orderId} by ${order.paymentMethod}: ${payment.status}${payment.failureReason ? ` (${payment.failureReason})` : ''}`,
         );
+      }),
+    );
+  }
+
+  /**
+   * A cancelled order's completed payment is given back through the gateway
+   * that took it, marked REFUNDED and answered with PaymentRefunded. An order
+   * with no payment, a declined one or one already refunded needs nothing.
+   *
+   * @returns false if this OrderCancelled was already handled.
+   */
+  public refundOrder(cancelled: EventEnvelope<EventType.ORDER_CANCELLED>): Promise<boolean> {
+    const { orderId } = cancelled.payload;
+    return this.dataSource.transaction((manager) =>
+      this.idempotent.run(manager, CONSUMER_NAMES.REFUND, cancelled.eventId, async () => {
+        const payment = await this.payments.findByOrderId(orderId, manager);
+        if (payment?.status !== PaymentStatus.COMPLETED) {
+          this.logger.log(
+            `Nothing to refund for order ${orderId}: ${payment ? `its payment is ${payment.status}` : 'it has no payment'}`,
+          );
+          return;
+        }
+        // Nothing was taken from a free order, so nothing goes back.
+        if (payment.amountPaise > 0) {
+          await this.gateways.forMethod(payment.method).refund(payment, manager);
+        }
+        if (!(await this.payments.markRefunded(payment.id, manager))) {
+          throw new Error(`Payment ${payment.id} changed while being refunded`);
+        }
+        await this.outbox.add(
+          manager,
+          createEvent(
+            EventType.PAYMENT_REFUNDED,
+            toPaymentRefundedPayload(payment),
+            causedBy(cancelled),
+          ),
+        );
+        this.logger.log(`Refunded payment ${payment.id} of order ${orderId} by ${payment.method}`);
       }),
     );
   }
