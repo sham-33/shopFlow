@@ -126,6 +126,36 @@ describe('OrdersController', () => {
       expect(service.place).toHaveBeenCalledWith(expect.objectContaining({ couponCode: 'SAVE10' }));
     });
 
+    it('passes customer and product IDs on in lower case, the way Postgres returns them', async () => {
+      service.place.mockResolvedValue({ order: anOrder(), replayed: false });
+
+      await placeOrder({
+        ...VALID_BODY,
+        customerId: CUSTOMER_ID.toUpperCase(),
+        items: [{ productId: SHIRT_ID.toUpperCase(), quantity: 2 }],
+      }).expect(201);
+
+      expect(service.place).toHaveBeenCalledWith(
+        expect.objectContaining({
+          customerId: CUSTOMER_ID,
+          items: [{ productId: SHIRT_ID, quantity: 2 }],
+        }),
+      );
+    });
+
+    it('returns 400 for one product listed twice in different case', async () => {
+      const res = await placeOrder({
+        ...VALID_BODY,
+        items: [
+          { productId: SHIRT_ID, quantity: 1 },
+          { productId: SHIRT_ID.toUpperCase(), quantity: 1 },
+        ],
+      }).expect(400);
+
+      expect((res.body as { code: string }).code).toBe('VALIDATION_FAILED');
+      expect(service.place).not.toHaveBeenCalled();
+    });
+
     it('returns 422 INVALID_COUPON with the reason when the coupon cannot be used', async () => {
       service.place.mockRejectedValue(
         new InvalidCouponException('SAVE10', CouponRejection.EXPIRED),

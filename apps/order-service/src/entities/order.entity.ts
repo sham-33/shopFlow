@@ -20,7 +20,9 @@ import { OrderStatusHistory } from './order-status-history.entity.js';
 const MONEY = { type: 'numeric', precision: 12, scale: 2, transformer: paiseTransformer } as const;
 
 @Entity({ name: 'orders' })
-@Unique('uq_orders_idempotency_key', ['idempotencyKey'])
+// Each customer's client picks its own keys, so a key is unique per customer:
+// another customer's key can never block an order or reveal one.
+@Unique('uq_orders_customer_idempotency_key', ['customerId', 'idempotencyKey'])
 @Index('idx_orders_customer_id_created_at', ['customerId', 'createdAt'])
 @Check('chk_orders_status', sqlIn('status', Object.values(OrderStatus)))
 @Check('chk_orders_payment_method', sqlIn('payment_method', Object.values(PaymentMethod)))

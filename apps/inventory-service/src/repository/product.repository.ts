@@ -26,6 +26,13 @@ export interface ProductRepository {
   /** The product with its stock loaded, or null. */
   findById(id: string, manager?: EntityManager): Promise<Product | null>;
 
+  /**
+   * The product with its stock, or null, with the product row locked
+   * (SELECT … FOR UPDATE) until the transaction ends. Another transaction
+   * that asks for the same row waits, then reads the committed result.
+   */
+  findByIdForUpdate(id: string, manager: EntityManager): Promise<Product | null>;
+
   existsBySku(sku: string, manager?: EntityManager): Promise<boolean>;
 
   /** One page of products with their stock, newest first. */

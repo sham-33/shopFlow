@@ -16,7 +16,7 @@ export class TypeOrmOutboxRepository implements OutboxRepository {
     // The order of creation keeps one order's events in the order they were written.
     return manager
       .createQueryBuilder(OutboxEvent, 'event')
-      .where('event.published_at IS NULL')
+      .where('event.published_at IS NULL AND event.parked_at IS NULL')
       .orderBy('event.created_at', 'ASC')
       .addOrderBy('event.id', 'ASC')
       .limit(limit)
@@ -40,6 +40,15 @@ export class TypeOrmOutboxRepository implements OutboxRepository {
       .update(OutboxEvent)
       .set({ attempts: () => 'attempts + 1' })
       .whereInIds([...ids])
+      .execute();
+  }
+
+  public async park(id: string, reason: string, manager: EntityManager): Promise<void> {
+    await manager
+      .createQueryBuilder()
+      .update(OutboxEvent)
+      .set({ parkedAt: () => 'now()', parkReason: reason })
+      .whereInIds([id])
       .execute();
   }
 

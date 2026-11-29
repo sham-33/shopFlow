@@ -12,6 +12,7 @@ import { PRODUCT_ID, aProduct } from '../builders/product.builder.js';
 function mockRepository(): Mocked<ProductRepository> {
   return {
     findById: vi.fn<ProductRepository['findById']>(),
+    findByIdForUpdate: vi.fn<ProductRepository['findByIdForUpdate']>(),
     existsBySku: vi.fn<ProductRepository['existsBySku']>(),
     list: vi.fn<ProductRepository['list']>(),
     insert: vi.fn<ProductRepository['insert']>(),
@@ -125,7 +126,7 @@ describe('ProductsService', () => {
     });
 
     it('update writes ProductUpdated with the new state', async () => {
-      repository.findById.mockResolvedValue(aProduct());
+      repository.findByIdForUpdate.mockResolvedValue(aProduct());
 
       await service.update(PRODUCT_ID, { pricePaise: 1999, active: false });
 
@@ -139,7 +140,7 @@ describe('ProductsService', () => {
     });
 
     it('update writes the event even when nothing changed, so a missed event can be re-sent', async () => {
-      repository.findById.mockResolvedValue(aProduct());
+      repository.findByIdForUpdate.mockResolvedValue(aProduct());
 
       await service.update(PRODUCT_ID, {});
 
@@ -147,7 +148,7 @@ describe('ProductsService', () => {
     });
 
     it('update writes no event for a product that does not exist', async () => {
-      repository.findById.mockResolvedValue(null);
+      repository.findByIdForUpdate.mockResolvedValue(null);
 
       await expect(service.update(PRODUCT_ID, { name: 'x' })).rejects.toBeInstanceOf(
         ProductNotFoundException,
@@ -241,8 +242,19 @@ describe('ProductsService', () => {
   });
 
   describe('update', () => {
+    it('reads the product with its row locked, in the transaction that saves it', async () => {
+      repository.findByIdForUpdate.mockResolvedValue(aProduct());
+
+      await service.update(PRODUCT_ID, { name: 'Red T-shirt (M), slim fit' });
+
+      // A second update of this product waits for this one to commit, then
+      // starts from its result, so neither event carries a stale field.
+      expect(repository.findByIdForUpdate).toHaveBeenCalledWith(PRODUCT_ID, manager);
+      expect(repository.findById).not.toHaveBeenCalled();
+    });
+
     it('changes only the fields it is given', async () => {
-      repository.findById.mockResolvedValue(aProduct());
+      repository.findByIdForUpdate.mockResolvedValue(aProduct());
 
       const updated = await service.update(PRODUCT_ID, {
         name: 'Red T-shirt (M), slim fit',
@@ -257,7 +269,7 @@ describe('ProductsService', () => {
     });
 
     it('changes every field when all are given', async () => {
-      repository.findById.mockResolvedValue(aProduct());
+      repository.findByIdForUpdate.mockResolvedValue(aProduct());
 
       const updated = await service.update(PRODUCT_ID, {
         name: 'Blue Mug',
@@ -273,7 +285,7 @@ describe('ProductsService', () => {
     });
 
     it('applies falsy values: a price of 0 and active false', async () => {
-      repository.findById.mockResolvedValue(aProduct());
+      repository.findByIdForUpdate.mockResolvedValue(aProduct());
 
       const updated = await service.update(PRODUCT_ID, {
         pricePaise: 0,
@@ -284,7 +296,7 @@ describe('ProductsService', () => {
     });
 
     it('leaves the product as it was when no fields are given', async () => {
-      repository.findById.mockResolvedValue(aProduct());
+      repository.findByIdForUpdate.mockResolvedValue(aProduct());
 
       const updated = await service.update(PRODUCT_ID, {});
 
@@ -292,7 +304,7 @@ describe('ProductsService', () => {
     });
 
     it('throws PRODUCT_NOT_FOUND and saves nothing when the product does not exist', async () => {
-      repository.findById.mockResolvedValue(null);
+      repository.findByIdForUpdate.mockResolvedValue(null);
 
       await expect(service.update(PRODUCT_ID, { name: 'x' })).rejects.toBeInstanceOf(
         ProductNotFoundException,

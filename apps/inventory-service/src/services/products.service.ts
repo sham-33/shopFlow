@@ -61,19 +61,28 @@ export class ProductsService {
     return toPage(items, totalItems, page);
   }
 
-  /** Changes the product and announces its new state with ProductUpdated. */
+  /**
+   * Changes the product and announces its new state with ProductUpdated.
+   *
+   * The product is read with its row locked, in the transaction that saves it.
+   * A second update of the same product waits, then starts from this one's
+   * result, so every event describes a state the row really had.
+   */
   public async update(id: string, changes: ProductChanges): Promise<Product> {
-    const product = await this.getById(id);
-    if (changes.name !== undefined) {
-      product.name = changes.name;
-    }
-    if (changes.pricePaise !== undefined) {
-      product.pricePaise = changes.pricePaise;
-    }
-    if (changes.active !== undefined) {
-      product.active = changes.active;
-    }
     return this.dataSource.transaction(async (manager) => {
+      const product = await this.products.findByIdForUpdate(id, manager);
+      if (!product) {
+        throw new ProductNotFoundException(id);
+      }
+      if (changes.name !== undefined) {
+        product.name = changes.name;
+      }
+      if (changes.pricePaise !== undefined) {
+        product.pricePaise = changes.pricePaise;
+      }
+      if (changes.active !== undefined) {
+        product.active = changes.active;
+      }
       const saved = await this.products.save(product, manager);
       await this.announce(saved, manager);
       return saved;

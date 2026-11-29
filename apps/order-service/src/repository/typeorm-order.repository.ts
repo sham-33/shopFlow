@@ -20,8 +20,15 @@ export class TypeOrmOrderRepository implements OrderRepository {
     return this.orders(manager).findOne({ where: { id }, ...WITH_DETAILS });
   }
 
-  public findByIdempotencyKey(key: string, manager?: EntityManager): Promise<Order | null> {
-    return this.orders(manager).findOne({ where: { idempotencyKey: key }, ...WITH_DETAILS });
+  public findByIdempotencyKey(
+    customerId: string,
+    key: string,
+    manager?: EntityManager,
+  ): Promise<Order | null> {
+    return this.orders(manager).findOne({
+      where: { customerId, idempotencyKey: key },
+      ...WITH_DETAILS,
+    });
   }
 
   public async list(
@@ -30,7 +37,12 @@ export class TypeOrmOrderRepository implements OrderRepository {
   ): Promise<{ items: Order[]; totalItems: number }> {
     const { skip, take } = toSkipTake(page);
     const [items, totalItems] = await this.orders().findAndCount({
-      where: { customerId, status },
+      // Only the filters given. TypeORM refuses an undefined value in a where
+      // condition rather than silently matching every row.
+      where: {
+        ...(customerId !== undefined && { customerId }),
+        ...(status !== undefined && { status }),
+      },
       order: { createdAt: 'DESC', id: 'ASC' },
       skip,
       take,
@@ -46,7 +58,7 @@ export class TypeOrmOrderRepository implements OrderRepository {
     try {
       return await insertAll(manager ?? this.dataSource.manager);
     } catch (error) {
-      if (isUniqueViolation(error, 'uq_orders_idempotency_key')) {
+      if (isUniqueViolation(error, 'uq_orders_customer_idempotency_key')) {
         return null;
       }
       throw error;
