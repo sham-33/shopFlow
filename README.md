@@ -147,6 +147,19 @@ grep journey-1 order.log inventory.log payment.log   # logs saved from each serv
 
 In AKHQ (http://localhost:8080), open the `orders.events`, `inventory.events` and `payments.events` topics, go to Data, and search by header value `journey-1`, or by key (the order ID). An order's events all share its ID as key, so they sit in one partition, in order. Each event's `causationId` names the event that caused it: `OrderCreated`, then `StockReserved`, `OrderPaymentRequested`, `PaymentCompleted` and `OrderConfirmed`.
 
+## Checking the Saga end to end
+
+With all three services running, `npm run e2e:saga` plays the scenarios of [docs/plan.md, section 9.3](docs/plan.md#93-end-to-end-saga-tests) through the public APIs only, and checks the order, stock, payment and wallet each one ends with:
+
+1. **Happy path:** the order is CONFIRMED, 2 of 5 units are sold, and the wallet is charged.
+2. **Payment fails** (wallet too low): the order is CANCELLED for `PAYMENT_FAILED` and the stock is back to 5.
+3. **Out of stock** (6 of 5): the order FAILED, the stock is unchanged, and there is no payment.
+4. **Customer cancels after paying:** the order ends REFUNDED, the stock is back and the wallet is restored.
+
+For scenario 5, stop the payment service and run `npm run e2e:saga -- --service-down`. The order waits in AWAITING_PAYMENT; start the payment service when the script says so, and the order is CONFIRMED.
+
+Each scenario prints its correlation ID, for following its events in the logs and in AKHQ. The script exits with 1 if any check fails.
+
 ## Retries and dead letters
 
 When an event handler fails, for example on a lock conflict or a database timeout, the message is not lost and does not hold up the ones behind it. It is copied to the service's retry topic (`order-service.retry`, `inventory-service.retry`, `payment-service.retry`) and tried again after 1 s, 5 s and 25 s (`RETRY_BACKOFF=fixed` waits 5 s each time). If the third retry fails too, or the message breaks the event contract, it goes to the service's dead-letter topic (`<service>.dlt`), with the reason in its `x-error` header. Both are visible in AKHQ.
@@ -186,17 +199,18 @@ Services connect with `TYPEORM_HOST`, `TYPEORM_PORT`, `TYPEORM_USERNAME`, `TYPEO
 
 ## Scripts
 
-| Script                            | What it does                                                                  |
-| --------------------------------- | ----------------------------------------------------------------------------- |
-| `npm run build`                   | Build every app into `dist/apps/<service>`                                    |
-| `npm run lint`                    | ESLint with type-aware rules                                                  |
-| `npm run format`                  | Prettier on the whole repo                                                    |
-| `npm run typecheck`               | `tsc` over all apps, libs and tests                                           |
-| `npm test`                        | Unit tests (`*.spec.ts`)                                                      |
-| `npm run test:cov`                | Unit tests with the coverage gate                                             |
-| `npm run test:int`                | Integration tests (`*.int-spec.ts`) on a throwaway Postgres; needs Docker     |
-| `npm run dlt:replay -- <service>` | List a service's dead letters; add `--event-id <id>` or `--all` to retry them |
-| `npm run infra:down`              | Stop the Docker stack (data is kept)                                          |
+| Script                            | What it does                                                                             |
+| --------------------------------- | ---------------------------------------------------------------------------------------- |
+| `npm run build`                   | Build every app into `dist/apps/<service>`                                               |
+| `npm run lint`                    | ESLint with type-aware rules                                                             |
+| `npm run format`                  | Prettier on the whole repo                                                               |
+| `npm run typecheck`               | `tsc` over all apps, libs and tests                                                      |
+| `npm test`                        | Unit tests (`*.spec.ts`)                                                                 |
+| `npm run test:cov`                | Unit tests with the coverage gate                                                        |
+| `npm run test:int`                | Integration tests (`*.int-spec.ts`) on a throwaway Postgres; needs Docker                |
+| `npm run e2e:saga`                | The Saga scenarios 1-4 against the running services; `-- --service-down` runs scenario 5 |
+| `npm run dlt:replay -- <service>` | List a service's dead letters; add `--event-id <id>` or `--all` to retry them            |
+| `npm run infra:down`              | Stop the Docker stack (data is kept)                                                     |
 
 The pre-commit hook runs ESLint and Prettier on staged files, then `typecheck`.
 

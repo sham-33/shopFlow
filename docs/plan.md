@@ -812,7 +812,7 @@ Goal: the complete happy path and every failure path work end to end.
 - [x] `OrderPaymentRequested` leads to `PaymentCompleted` or `PaymentFailed`
 - [x] Compensation: `PaymentFailed` cancels the order; `OrderCancelled` releases stock and refunds if paid; `OrderConfirmed` commits the reservation
 - [x] Retry topics with backoff strategy and dead-letter topics, plus a DLT replay script
-- [ ] Run all 5 Saga scenarios from section 9.3 by hand
+- [x] Run all 5 Saga scenarios from section 9.3 by hand
 
 ### Week 5: Worker threads and deep testing
 
