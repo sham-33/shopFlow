@@ -261,7 +261,9 @@ Heavy CPU work (parsing a large CSV, drawing a PDF) runs in a Piscina pool, so t
 - Vitest:
   - `npm test` runs the unit tests (`*.spec.ts`).
   - `npm run test:cov` runs them with the coverage gate.
-  - `npm run test:int` runs the integration tests (`*.int-spec.ts`). Each file starts a throwaway Postgres with `startTestDatabase()` from `libs/common/test/helpers/` (Testcontainers, so Docker must run), which applies the service's real migrations.
+  - `npm run test:int` runs the integration tests (`*.int-spec.ts`). Each file starts what it needs with Testcontainers, so Docker must run:
+    - `startTestDatabase()` from `libs/common/test/helpers/`: a throwaway Postgres with the service's real migrations;
+    - `startTestKafka()` from `libs/messaging/test/helpers/`: the `apache/kafka` image of docker-compose, with every ShopFlow topic.
 - Tests live in `test/`, mirroring `src/`, and import code through relative `../src/...` paths.
 - The bar, taken from the team's code reviews. `npm run test:cov` fails below it:
   - At least 80% lines and statements, 70% branches and 75% functions.
@@ -273,6 +275,7 @@ Heavy CPU work (parsing a large CSV, drawing a PDF) runs in a Piscina pool, so t
 - How the tests are written:
   - **Services:** construct the service directly with a mocked repository: `vi.fn<ProductRepository['findById']>()`, typed with `Mocked<ProductRepository>`.
   - **Controllers:** run the real HTTP stack with `setupApp()` and supertest, mocking only the service. Routing, the `/api/v1` prefix, trimming, validation, `ParseIdPipe` and the error filter are then tested for real.
+  - **Whole services** (`test/app.int-spec.ts`): `startTestApp(AppModule, API_DOCS, { ...database.env, ...kafka.env })` starts the app as `main.ts` does, with its consumers and outbox relay. Send events with `kafka.sendEvents()`, read what the service sends with `kafka.record(topics)` and `recorder.waitFor()`, and wait for effects with `vi.waitFor()`, never a fixed sleep. To show that a duplicate was skipped, send a later event with the same key after it and wait for that one: one key means one partition, read in order.
   - **Test data:** builders in `test/builders/`, for example `aProduct({ active: false }, { availableQty: 0 })`.
   - **Environment variables:** set them with `vi.stubEnv()` and undo with `vi.unstubAllEnvs()`. Never assign to `process.env`.
 - Name tests as behaviour: `it('returns 404 when the product does not exist')`. Use `it.each` tables for many cases.

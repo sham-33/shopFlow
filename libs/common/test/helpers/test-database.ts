@@ -8,6 +8,8 @@ const POSTGRES_IMAGE = 'postgres:16';
 
 export interface TestDatabase {
   readonly dataSource: DataSource;
+  /** The TYPEORM_* variables that point a whole service at this database. */
+  readonly env: Readonly<Record<string, string>>;
   /** Closes the connections and removes the container. */
   stop(): Promise<void>;
 }
@@ -42,6 +44,13 @@ export async function startTestDatabase(
   await dataSource.runMigrations();
   return {
     dataSource,
+    env: {
+      TYPEORM_HOST: container.getHost(),
+      TYPEORM_PORT: String(container.getPort()),
+      TYPEORM_USERNAME: container.getUsername(),
+      TYPEORM_PASSWORD: container.getPassword(),
+      TYPEORM_DATABASE: container.getDatabase(),
+    },
     stop: async () => {
       await dataSource.destroy();
       await container.stop();

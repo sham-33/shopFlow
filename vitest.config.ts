@@ -42,6 +42,10 @@ export default defineConfig({
         test: {
           name: 'integration',
           include: ['{apps,libs}/**/*.int-spec.ts'],
+          // Starting Postgres, Kafka and a whole service takes seconds, more
+          // when Docker first pulls an image; events then cross Kafka.
+          hookTimeout: 120_000,
+          testTimeout: 60_000,
         },
       },
     ],

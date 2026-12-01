@@ -164,6 +164,14 @@ grep journey-1 order.log inventory.log payment.log   # logs saved from each serv
 
 In AKHQ (http://localhost:8080), open the `orders.events`, `inventory.events` and `payments.events` topics, go to Data, and search by header value `journey-1`, or by key (the order ID). An order's events all share its ID as key, so they sit in one partition, in order. Each event's `causationId` names the event that caused it: `OrderCreated`, then `StockReserved`, `OrderPaymentRequested`, `PaymentCompleted` and `OrderConfirmed`.
 
+## Integration tests
+
+`npm run test:int` needs only Docker: each test file starts its own Postgres (with the service's real migrations) and, where it needs one, its own Kafka (the `apache/kafka` image of docker-compose, with every ShopFlow topic). The whole suite takes about 25 seconds.
+
+- **Whole services:** the order and inventory services start as `main.ts` starts them, consumers and outbox relay included, and are called over HTTP. They cover the API answers (201, 400 with the fields at fault, 404, 409), `OrderCreated` reaching Kafka through the outbox with its key, envelope and correlation ID, the replies coming back, an `OrderCreated` delivered twice reserving stock once, and a broken message going to the dead-letter topic while the one behind it is still handled.
+- **Outbox relay:** one run sends the waiting events and marks them published; an event the broker refuses as too large is parked and the others still go, in order.
+- **Repositories:** pagination, filters and search, unique constraints, the order's version check, and counters changed by many requests at once.
+
 ## Checking the Saga end to end
 
 With all three services running, `npm run e2e:saga` plays the scenarios of [docs/plan.md, section 9.3](docs/plan.md#93-end-to-end-saga-tests) through the public APIs only, and checks the order, stock, payment and wallet each one ends with:
@@ -252,7 +260,7 @@ Services connect with `TYPEORM_HOST`, `TYPEORM_PORT`, `TYPEORM_USERNAME`, `TYPEO
 | `npm run typecheck`               | `tsc` over all apps, libs and tests                                                      |
 | `npm test`                        | Unit tests (`*.spec.ts`)                                                                 |
 | `npm run test:cov`                | Unit tests with the coverage gate                                                        |
-| `npm run test:int`                | Integration tests (`*.int-spec.ts`) on a throwaway Postgres; needs Docker                |
+| `npm run test:int`                | Integration tests (`*.int-spec.ts`) on throwaway Postgres and Kafka; needs Docker        |
 | `npm run bench:import`            | Benchmark the CSV import and API latency against the running inventory service           |
 | `npm run e2e:saga`                | The Saga scenarios 1-4 against the running services; `-- --service-down` runs scenario 5 |
 | `npm run dlt:replay -- <service>` | List a service's dead letters; add `--event-id <id>` or `--all` to retry them            |

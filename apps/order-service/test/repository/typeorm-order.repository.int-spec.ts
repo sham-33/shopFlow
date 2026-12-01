@@ -4,7 +4,8 @@ import {
   type TestDatabase,
 } from '../../../../libs/common/test/helpers/test-database.js';
 import { orderDatabaseConfig } from '../../src/config/database.config.js';
-import { OrderStatus } from '../../src/domain/enums.js';
+import { STATUS_CHANGE_REASONS } from '../../src/constants.js';
+import { CancelReason, OrderStatus } from '../../src/domain/enums.js';
 import type { Order } from '../../src/entities/order.entity.js';
 import { TypeOrmOrderRepository } from '../../src/repository/typeorm-order.repository.js';
 import { anOrder, anOrderItem, aStatusChange } from '../builders/order.builder.js';
@@ -90,6 +91,103 @@ describe('TypeOrmOrderRepository (Postgres)', () => {
       );
 
       expect(items.map(({ idempotencyKey }) => idempotencyKey)).toEqual(['key-1']);
+    });
+
+    it('returns one page at a time, with the total across every page', async () => {
+      const keysOf = ({ items }: { items: Order[] }) =>
+        items.map(({ idempotencyKey }) => idempotencyKey);
+
+      const first = await orders.list({}, { page: 1, limit: 2 });
+      const second = await orders.list({}, { page: 2, limit: 2 });
+      const past = await orders.list({}, { page: 3, limit: 2 });
+
+      expect(keysOf(first)).toEqual(['key-3', 'key-2']);
+      expect(keysOf(second)).toEqual(['key-1']);
+      expect(keysOf(past)).toEqual([]);
+      expect([first.totalItems, second.totalItems, past.totalItems]).toEqual([3, 3, 3]);
+    });
+  });
+
+  // The version column guards each status change (docs/engineering-conventions.md,
+  // Services and data access): UPDATE ... WHERE id = :id AND version = :expected.
+  describe('changeStatus', () => {
+    const reserve = {
+      to: OrderStatus.AWAITING_PAYMENT,
+      reason: STATUS_CHANGE_REASONS.STOCK_RESERVED,
+    };
+    const cancel = {
+      to: OrderStatus.CANCELLED,
+      reason: STATUS_CHANGE_REASONS.CANCELLED_BY_CUSTOMER,
+      cancelReason: CancelReason.CUSTOMER_REQUEST,
+    };
+    const movesOf = (order: Order | null) =>
+      order?.statusHistory?.map(({ fromStatus, toStatus }) => [fromStatus, toStatus]);
+
+    const placed = async (): Promise<Order> => {
+      const order = await orders.insert(newOrder(ALICE, 'key-1'));
+      if (!order) {
+        throw new Error('The order was not inserted');
+      }
+      return order;
+    };
+
+    it('moves the order, moves its version on and records the move, when the version matches', async () => {
+      const order = await placed();
+
+      expect(await orders.changeStatus(order.id, order.version, OrderStatus.PENDING, reserve)).toBe(
+        true,
+      );
+
+      const stored = await orders.findById(order.id);
+      expect(stored).toMatchObject({
+        status: OrderStatus.AWAITING_PAYMENT,
+        version: order.version + 1,
+      });
+      expect(movesOf(stored)).toEqual([
+        [null, OrderStatus.PENDING],
+        [OrderStatus.PENDING, OrderStatus.AWAITING_PAYMENT],
+      ]);
+    });
+
+    it('changes nothing and returns false for a version someone else has moved on', async () => {
+      const order = await placed();
+      await orders.changeStatus(order.id, order.version, OrderStatus.PENDING, cancel);
+
+      expect(await orders.changeStatus(order.id, order.version, OrderStatus.PENDING, reserve)).toBe(
+        false,
+      );
+
+      const stored = await orders.findById(order.id);
+      expect(stored).toMatchObject({
+        status: OrderStatus.CANCELLED,
+        cancelReason: CancelReason.CUSTOMER_REQUEST,
+        version: order.version + 1,
+      });
+      expect(movesOf(stored)).toEqual([
+        [null, OrderStatus.PENDING],
+        [OrderStatus.PENDING, OrderStatus.CANCELLED],
+      ]);
+    });
+
+    it('lets exactly one of two changes made at once from the same version win', async () => {
+      const order = await placed();
+
+      const results = await Promise.all([
+        orders.changeStatus(order.id, order.version, OrderStatus.PENDING, reserve),
+        orders.changeStatus(order.id, order.version, OrderStatus.PENDING, cancel),
+      ]);
+
+      expect([...results].sort()).toEqual([false, true]);
+      const stored = await orders.findById(order.id);
+      expect(stored?.version).toBe(order.version + 1);
+      expect(stored?.statusHistory).toHaveLength(2);
+    });
+
+    it('returns false for an order that does not exist, recording nothing', async () => {
+      const missing = 'c3333333-3333-4333-8333-333333333333';
+
+      expect(await orders.changeStatus(missing, 1, OrderStatus.PENDING, reserve)).toBe(false);
+      expect(await database.dataSource.query('SELECT 1 FROM order_status_history')).toEqual([]);
     });
   });
 
