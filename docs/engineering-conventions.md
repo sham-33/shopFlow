@@ -29,6 +29,7 @@ apps/<service>/
 │   ├── services/             # business rules
 │   ├── domain/               # enums, state machines, strategies: pure rules, no HTTP or database
 │   ├── gateways/             # payment service: one PaymentGateway per method, PaymentGatewayFactory
+│   ├── workers/              # inventory service: worker-thread entries and their Piscina pool
 │   ├── repository/           # <name>.repository.ts (interface + token), typeorm-<name>.repository.ts
 │   ├── entities/             # TypeORM tables
 │   ├── dto/                  # request and response classes
@@ -221,6 +222,15 @@ Services never talk to Kafka directly. `MessagingModule.forRoot({ serviceName })
   - After fixing the cause, `npm run dlt:replay -- <service>` lists the dead letters, and `--event-id <id>` or `--all` sends them to the service's retry topic as attempt 0. Sending one twice is harmless: a message already handled is skipped.
 - **Late events:** retries do not keep the order of one order's events, so a service that undoes work on `OrderCancelled` records the order with `CANCELLED_ORDER_REPOSITORY` (table `cancelled_orders`, entity `CancelledOrder` in the database config) and refuses later work for it: inventory never reserves, payment never charges, a cancelled order.
 - Events for one order must stay in order: never publish from a second place, and key them by the order ID (`createEvent` does this).
+
+## Worker threads
+
+Heavy CPU work (parsing a large CSV, drawing a PDF) runs in a Piscina pool, so the event loop stays free for the API and Kafka (docs/plan.md, section 8). Network-bound work never needs a thread.
+
+- Workers do pure work: plain data in, plain data out. They open no database or Kafka connection; the main thread writes the results.
+- A worker's entry file (`src/workers/<name>.worker.ts`, default export) is a second rspack entry, built next to `main.js` (`apps/inventory-service/rspack.config.mjs`). The pool finds it with `import.meta.dirname`, which rspack leaves alone; it rewrites `import.meta.url` to the source path.
+- Put the logic in a plain function the worker calls, and unit test that function directly. Test the pool itself with the TypeScript worker: `execArgv: ['--import', 'tsx']` plus `TSX_TSCONFIG_PATH=tsconfig.spec.json` (via `vi.stubEnv`), because the root tsconfig lists no files and tsx would otherwise compile decorators the wrong way.
+- Leave one core for the main thread: `maxThreads` is `availableParallelism() - 1`, at least 2.
 
 ## Swagger
 

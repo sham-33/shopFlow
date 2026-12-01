@@ -44,6 +44,13 @@ export interface ProductRepository {
    */
   insert(product: NewProduct, manager?: EntityManager): Promise<Product>;
 
+  /**
+   * Inserts the products and their stock rows, skipping any whose SKU is
+   * taken, including by an earlier product of the same call. Returns the
+   * products it inserted, with their stock.
+   */
+  insertMany(products: readonly NewProduct[], manager: EntityManager): Promise<Product[]>;
+
   save(product: Product, manager?: EntityManager): Promise<Product>;
 
   /**

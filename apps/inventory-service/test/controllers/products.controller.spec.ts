@@ -7,9 +7,12 @@ import type { Mocked } from 'vitest';
 import { API_DOCS } from '../../src/constants.js';
 import { ProductsController } from '../../src/controllers/products.controller.js';
 import { DuplicateSkuException } from '../../src/exceptions/duplicate-sku.exception.js';
+import { InvalidImportFileException } from '../../src/exceptions/invalid-import-file.exception.js';
 import { ProductNotFoundException } from '../../src/exceptions/product-not-found.exception.js';
+import { ImportFileProblem } from '../../src/domain/enums.js';
+import { ProductImportService } from '../../src/services/product-import.service.js';
 import { ProductsService } from '../../src/services/products.service.js';
-import { PRODUCT_ID, aProduct } from '../builders/product.builder.js';
+import { IMPORT_JOB_ID, PRODUCT_ID, aProduct, anImportJob } from '../builders/product.builder.js';
 
 type ProductsServiceMock = Mocked<
   Pick<ProductsService, 'create' | 'getById' | 'list' | 'update' | 'restock'>
@@ -33,6 +36,9 @@ const PRODUCT_RESPONSE = {
 // trimming, validation, ParseIdPipe, error filter); only the service is mocked.
 describe('ProductsController', () => {
   let app: INestApplication<App>;
+  const importer: Mocked<Pick<ProductImportService, 'start'>> = {
+    start: vi.fn<ProductImportService['start']>(),
+  };
   const service: ProductsServiceMock = {
     create: vi.fn<ProductsService['create']>(),
     getById: vi.fn<ProductsService['getById']>(),
@@ -45,7 +51,10 @@ describe('ProductsController', () => {
     const moduleRef = await Test.createTestingModule({
       imports: [CommonModule.forRoot({ serviceName: 'inventory-service' })],
       controllers: [ProductsController],
-      providers: [{ provide: ProductsService, useValue: service }],
+      providers: [
+        { provide: ProductsService, useValue: service },
+        { provide: ProductImportService, useValue: importer },
+      ],
     }).compile();
 
     app = moduleRef.createNestApplication({ bufferLogs: true });
@@ -292,6 +301,70 @@ describe('ProductsController', () => {
       service.restock.mockRejectedValue(new ProductNotFoundException(PRODUCT_ID));
 
       await http().post(`${BASE}/${PRODUCT_ID}/restock`).send({ quantity: 5 }).expect(404);
+    });
+  });
+
+  describe('POST /api/v1/products/bulk-import', () => {
+    const upload = (content: string | Buffer, field = 'file', name = 'tees.csv') =>
+      http()
+        .post(`${BASE}/bulk-import`)
+        .attach(field, typeof content === 'string' ? Buffer.from(content) : content, name);
+
+    it('starts the import and answers 202 with the job at once', async () => {
+      importer.start.mockResolvedValue({
+        job: anImportJob(),
+        finished: new Promise(() => undefined),
+      });
+
+      const res = await upload('sku,name,price,quantity\nTEE-1,Tee,10,1').expect(202);
+
+      expect(importer.start).toHaveBeenCalledWith({
+        fileName: 'tees.csv',
+        content: 'sku,name,price,quantity\nTEE-1,Tee,10,1',
+      });
+      expect(res.body).toMatchObject({ id: IMPORT_JOB_ID, status: 'RUNNING', totalRows: 3 });
+    });
+
+    it('passes on a request without a file as no file', async () => {
+      importer.start.mockRejectedValue(
+        new InvalidImportFileException(ImportFileProblem.MISSING_FILE),
+      );
+
+      const res = await http().post(`${BASE}/bulk-import`).expect(400);
+
+      expect(importer.start).toHaveBeenCalledWith(undefined);
+      expect(res.body).toMatchObject({
+        code: 'INVALID_IMPORT_FILE',
+        details: { problem: 'MISSING_FILE' },
+      });
+    });
+
+    it('returns 400 INVALID_IMPORT_FILE with the reason when the file cannot be imported', async () => {
+      importer.start.mockRejectedValue(
+        new InvalidImportFileException(ImportFileProblem.WRONG_HEADER, {
+          expectedHeader: 'sku,name,price,quantity',
+        }),
+      );
+
+      const res = await upload('name,sku\nTee,TEE-1').expect(400);
+
+      expect(res.body).toMatchObject({
+        code: 'INVALID_IMPORT_FILE',
+        details: { problem: 'WRONG_HEADER', expectedHeader: 'sku,name,price,quantity' },
+      });
+    });
+
+    it('returns 413 PAYLOAD_TOO_LARGE for a file over 10 MB, without reading it', async () => {
+      const res = await upload(Buffer.alloc(10 * 1024 * 1024 + 1, 'a')).expect(413);
+
+      expect((res.body as ErrorResponseBody).code).toBe('PAYLOAD_TOO_LARGE');
+      expect(importer.start).not.toHaveBeenCalled();
+    });
+
+    it('returns 400 for a file sent under another field name', async () => {
+      await upload('sku,name,price,quantity\nTEE-1,Tee,10,1', 'csv').expect(400);
+
+      expect(importer.start).not.toHaveBeenCalled();
     });
   });
 });

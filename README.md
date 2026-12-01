@@ -46,12 +46,26 @@ All routes are under `/api/v1`. Prices are in rupees (at most 2 decimals); stock
 | `GET /api/v1/products/:id`                  | One product with its available and reserved stock |
 | `PATCH /api/v1/products/:id`                | Change name, price or the active flag             |
 | `POST /api/v1/products/:id/restock`         | Add units to the available stock                  |
+| `POST /api/v1/products/bulk-import`         | Import products from a CSV file (202 with a job)  |
+| `GET /api/v1/imports/:jobId`                | Progress of an import, with the refused rows      |
 
 ```bash
 curl -X POST localhost:3002/api/v1/products \
   -H 'content-type: application/json' \
   -d '{"sku":"TSHIRT-RED-M","name":"Red T-shirt","price":499.5,"initialQuantity":10}'
 ```
+
+### Bulk import
+
+Upload a CSV of up to 100,000 products (10 MB). The first line must be `sku,name,price,quantity`, then one product per line; a name with a comma goes in double quotes. The answer is immediate: a job to follow while worker threads check each row against the same rules as `POST /api/v1/products` and the valid rows are added in batches, each with its `ProductUpdated`. A row with a SKU that is already taken is refused, not overwritten.
+
+```bash
+printf 'sku,name,price,quantity\nTEE-RED-M,"Tee, red",499.50,10\nMUG-1,Mug,199,5\n' > products.csv
+curl -F file=@products.csv localhost:3002/api/v1/products/bulk-import   # 202 {"id": "<jobId>", "status": "RUNNING", ...}
+curl localhost:3002/api/v1/imports/<jobId>                              # COMPLETED, with successRows, failedRows and errors
+```
+
+`errors` lists the first 1,000 refused rows with their line in the file and the reason; `failedRows` counts them all. A file with a wrong header, no rows or more than 100,000 rows is refused at once with 400 `INVALID_IMPORT_FILE` (the reason is in `details.problem`); a file over 10 MB gets 413.
 
 Errors always come back in the same shape: `statusCode`, `code` (a stable code such as `DUPLICATE_SKU`), `error` (the HTTP status text), `message`, `details` (for example the invalid fields), `path`, `timestamp` and `correlationId`. The code is also sent in an `X-Error-Code` header. Every code a service can return is listed in its `src/constants/errors.ts`.
 

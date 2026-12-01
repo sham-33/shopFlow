@@ -34,7 +34,13 @@
       "entryFile": "main",
       "sourceRoot": "apps/inventory-service/src",
       "compilerOptions": {
-        "tsConfigPath": "apps/inventory-service/tsconfig.app.json"
+        "tsConfigPath": "apps/inventory-service/tsconfig.app.json",
+        "builder": {
+          "type": "rspack",
+          "options": {
+            "configPath": "apps/inventory-service/rspack.config.mjs"
+          }
+        }
       }
     },
     "messaging": {

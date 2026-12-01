@@ -818,7 +818,7 @@ Goal: the complete happy path and every failure path work end to end.
 
 Goal: heavy work off the main thread, and tests that prove the system is correct.
 
-- [ ] Piscina pool for CSV bulk import with `import_jobs` progress tracking
+- [x] Piscina pool for CSV bulk import with `import_jobs` progress tracking
 - [ ] Piscina pool for invoice PDFs and the invoice download API
 - [ ] Benchmark import time and API latency with and without workers; record the real numbers
 - [ ] Testcontainers integration tests: API, repository, outbox, idempotency, DLT

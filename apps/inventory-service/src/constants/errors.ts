@@ -15,4 +15,14 @@ export const ERRORS = {
     kind: 'conflict',
     message: 'A product with this SKU already exists',
   },
+  IMPORT_JOB_NOT_FOUND: {
+    code: 'IMPORT_JOB_NOT_FOUND',
+    kind: 'not_found',
+    message: 'Import job not found',
+  },
+  INVALID_IMPORT_FILE: {
+    code: 'INVALID_IMPORT_FILE',
+    kind: 'invalid_input',
+    message: 'The CSV file cannot be imported',
+  },
 } as const satisfies Record<string, DomainErrorDefinition>;

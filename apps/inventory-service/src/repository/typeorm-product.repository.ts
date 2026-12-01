@@ -1,6 +1,6 @@
 import { type PageRequest, toSkipTake } from '@app/common';
 import { Injectable } from '@nestjs/common';
-import { DataSource, type EntityManager, type Repository } from 'typeorm';
+import { DataSource, type EntityManager, In, type Repository } from 'typeorm';
 import { Product } from '../entities/product.entity.js';
 import { Stock } from '../entities/stock.entity.js';
 import type { NewProduct, ProductFilter, ProductRepository } from './product.repository.js';
@@ -80,6 +80,54 @@ export class TypeOrmProductRepository implements ProductRepository {
     };
 
     return manager ? insertBoth(manager) : this.dataSource.transaction(insertBoth);
+  }
+
+  public async insertMany(
+    products: readonly NewProduct[],
+    manager: EntityManager,
+  ): Promise<Product[]> {
+    if (products.length === 0) {
+      return [];
+    }
+    // ON CONFLICT DO NOTHING: a taken SKU, or the second of two rows with one
+    // SKU, is skipped and not returned.
+    const result = await manager
+      .createQueryBuilder()
+      .insert()
+      .into(Product)
+      .values(products.map(({ sku, name, pricePaise }) => ({ sku, name, pricePaise })))
+      .orIgnore()
+      .returning(['id', 'sku'])
+      .updateEntity(false)
+      .execute();
+    const rows = result.raw as { id: string; sku: string }[];
+    if (rows.length === 0) {
+      return [];
+    }
+    // The first row with a SKU is the one inserted, so its quantity counts.
+    const quantityOf = new Map<string, number>();
+    for (const { sku, initialQuantity } of products) {
+      if (!quantityOf.has(sku)) {
+        quantityOf.set(sku, initialQuantity);
+      }
+    }
+    await manager
+      .createQueryBuilder()
+      .insert()
+      .into(Stock)
+      .values(
+        rows.map(({ id, sku }) => ({
+          productId: id,
+          availableQty: quantityOf.get(sku) ?? 0,
+          reservedQty: 0,
+        })),
+      )
+      .updateEntity(false)
+      .execute();
+    return manager.getRepository(Product).find({
+      where: { id: In(rows.map(({ id }) => id)) },
+      relations: { stock: true },
+    });
   }
 
   public save(product: Product, manager?: EntityManager): Promise<Product> {

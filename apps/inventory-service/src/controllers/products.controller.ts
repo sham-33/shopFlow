@@ -9,22 +9,36 @@ import {
   Patch,
   Post,
   Query,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
+  ApiAcceptedResponse,
+  ApiBody,
+  ApiConsumes,
   ApiCreatedResponse,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
+  ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { PRODUCT_ID_PARAM } from '../constants.js';
+import { MAX_IMPORT_FILE_BYTES, PRODUCT_CSV_HEADER, PRODUCT_ID_PARAM } from '../constants.js';
 import { ERRORS } from '../constants/errors.js';
 import { CreateProductDto } from '../dto/create-product.dto.js';
+import { ImportJobResponseDto } from '../dto/import-job-response.dto.js';
 import { ListProductsQuery } from '../dto/list-products.query.js';
 import { ProductPageResponseDto, ProductResponseDto } from '../dto/product-response.dto.js';
 import { RestockProductDto } from '../dto/restock-product.dto.js';
 import { UpdateProductDto } from '../dto/update-product.dto.js';
 import { toNewProduct, toProductChanges, toProductResponse } from '../mappers/product.mapper.js';
+import {
+  toImportFile,
+  toImportJobResponse,
+  type UploadedCsv,
+} from '../mappers/import-job.mapper.js';
+import { ProductImportService } from '../services/product-import.service.js';
 import { ProductsService } from '../services/products.service.js';
 
 /** HTTP only: validated DTO in, service call, response DTO out. */
@@ -32,7 +46,10 @@ import { ProductsService } from '../services/products.service.js';
 @ApiErrorResponse(HttpStatus.INTERNAL_SERVER_ERROR, COMMON_ERRORS.INTERNAL_ERROR)
 @Controller({ path: 'products', version: '1' })
 export class ProductsController {
-  constructor(private readonly productsService: ProductsService) {}
+  constructor(
+    private readonly productsService: ProductsService,
+    private readonly importService: ProductImportService,
+  ) {}
 
   @ApiOperation({
     summary: 'Create a product',
@@ -132,5 +149,37 @@ export class ProductsController {
   ): Promise<ProductResponseDto> {
     const product = await this.productsService.restock(id, dto.quantity);
     return toProductResponse(product);
+  }
+
+  @ApiOperation({
+    summary: 'Import products from a CSV file',
+    description: `Upload a CSV whose first line is \`${PRODUCT_CSV_HEADER}\`, one product per line, up to 100,000 rows and 10 MB. The answer comes at once with an import job: worker threads check each row against the same rules as creating one product, and valid rows are added in batches. A row with a taken SKU is refused, not overwritten. Follow the job at GET /api/v1/imports/{jobId}.`,
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: {
+        file: { type: 'string', format: 'binary', description: `CSV: ${PRODUCT_CSV_HEADER}` },
+      },
+    },
+  })
+  @ApiAcceptedResponse({ description: 'The import started.', type: ImportJobResponseDto })
+  @ApiErrorResponse(HttpStatus.BAD_REQUEST, ERRORS.INVALID_IMPORT_FILE)
+  @ApiResponse({
+    status: HttpStatus.PAYLOAD_TOO_LARGE,
+    description: 'The file is larger than 10 MB (code PAYLOAD_TOO_LARGE).',
+  })
+  @Post('bulk-import')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: MAX_IMPORT_FILE_BYTES, files: 1 } }),
+  )
+  public async bulkImport(
+    @UploadedFile() upload: UploadedCsv | undefined,
+  ): Promise<ImportJobResponseDto> {
+    const { job } = await this.importService.start(toImportFile(upload));
+    return toImportJobResponse(job);
   }
 }

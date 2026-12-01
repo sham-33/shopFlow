@@ -13,6 +13,7 @@ function mockRepository(): Mocked<ProductRepository> {
   return {
     findById: vi.fn<ProductRepository['findById']>(),
     findByIdForUpdate: vi.fn<ProductRepository['findByIdForUpdate']>(),
+    insertMany: vi.fn<ProductRepository['insertMany']>(),
     existsBySku: vi.fn<ProductRepository['existsBySku']>(),
     list: vi.fn<ProductRepository['list']>(),
     insert: vi.fn<ProductRepository['insert']>(),
