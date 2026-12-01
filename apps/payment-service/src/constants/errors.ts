@@ -20,4 +20,9 @@ export const ERRORS = {
     kind: 'unprocessable',
     message: 'The top-up would take the wallet balance above its limit',
   },
+  INVOICE_NOT_FOUND: {
+    code: 'INVOICE_NOT_FOUND',
+    kind: 'not_found',
+    message: 'This payment has no invoice to download',
+  },
 } as const satisfies Record<string, DomainErrorDefinition>;

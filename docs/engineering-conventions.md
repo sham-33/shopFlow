@@ -29,7 +29,7 @@ apps/<service>/
 │   ├── services/             # business rules
 │   ├── domain/               # enums, state machines, strategies: pure rules, no HTTP or database
 │   ├── gateways/             # payment service: one PaymentGateway per method, PaymentGatewayFactory
-│   ├── workers/              # inventory service: worker-thread entries and their Piscina pool
+│   ├── workers/              # worker-thread entries and their pools (inventory: CSV import; payment: invoice PDFs)
 │   ├── repository/           # <name>.repository.ts (interface + token), typeorm-<name>.repository.ts
 │   ├── entities/             # TypeORM tables
 │   ├── dto/                  # request and response classes
@@ -228,9 +228,11 @@ Services never talk to Kafka directly. `MessagingModule.forRoot({ serviceName })
 Heavy CPU work (parsing a large CSV, drawing a PDF) runs in a Piscina pool, so the event loop stays free for the API and Kafka (docs/plan.md, section 8). Network-bound work never needs a thread.
 
 - Workers do pure work: plain data in, plain data out. They open no database or Kafka connection; the main thread writes the results.
-- A worker's entry file (`src/workers/<name>.worker.ts`, default export) is a second rspack entry, built next to `main.js` (`apps/inventory-service/rspack.config.mjs`). The pool finds it with `import.meta.dirname`, which rspack leaves alone; it rewrites `import.meta.url` to the source path.
+- A pool is a subclass of `WorkerPool` from `@app/common`, one per kind of work (`CsvWorkerPool`, `InvoicePdfPool`), given the worker file through an options token.
+- A worker's entry file (`src/workers/<name>.worker.ts`, default export) is a second rspack entry, built next to `main.js` (the app's `rspack.config.mjs`, set as its builder in `nest-cli.json`). `builtWorkerFile(name)` finds it with `import.meta.dirname`, which rspack leaves alone; it rewrites `import.meta.url` to the source path.
 - Put the logic in a plain function the worker calls, and unit test that function directly. Test the pool itself with the TypeScript worker: `execArgv: ['--import', 'tsx']` plus `TSX_TSCONFIG_PATH=tsconfig.spec.json` (via `vi.stubEnv`), because the root tsconfig lists no files and tsx would otherwise compile decorators the wrong way.
-- Leave one core for the main thread: `maxThreads` is `availableParallelism() - 1`, at least 2.
+- Leave one core for the main thread: `maxThreads` is `availableParallelism() - 1`, but never below the pool's `minThreads`.
+- Work done after a commit (drawing an invoice) never undoes the commit. It runs after the transaction, logs its own failures, and is caught up at the next start.
 
 ## Swagger
 

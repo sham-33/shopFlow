@@ -6,8 +6,11 @@ import {
   IsEnum,
   IsInt,
   IsISO4217CurrencyCode,
+  IsOptional,
+  IsString,
   IsUppercase,
   IsUUID,
+  Length,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -63,6 +66,27 @@ export class OrderCreatedPayload extends OrderEventPayload {
   public paymentMethod: PaymentMethod;
 }
 
+/** One line of an order, as the invoice shows it. */
+export class InvoiceLine {
+  @IsUUID()
+  public productId: string;
+
+  @IsString()
+  @Length(1, 64)
+  public sku: string;
+
+  @IsString()
+  @Length(1, 200)
+  public name: string;
+
+  @IsInt()
+  @Min(1)
+  public quantity: number;
+
+  @IsRupees()
+  public unitPrice: number;
+}
+
 /** Stock is reserved: the payment service charges the customer. */
 export class OrderPaymentRequestedPayload extends OrderEventPayload {
   @IsUUID()
@@ -77,6 +101,30 @@ export class OrderPaymentRequestedPayload extends OrderEventPayload {
 
   @IsEnum(PaymentMethod)
   public paymentMethod: PaymentMethod;
+
+  // For the invoice. Optional: added within version 1, so requests written
+  // before they existed still pass. Their invoice shows the total only.
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => InvoiceLine)
+  public lines?: InvoiceLine[];
+
+  /** Before the discount. */
+  @IsOptional()
+  @IsRupees()
+  public subtotal?: number;
+
+  @IsOptional()
+  @IsRupees()
+  public discount?: number;
+
+  @IsOptional()
+  @IsString()
+  @Length(1, 20)
+  public couponCode?: string | null;
 }
 
 /** Paid: the inventory service turns the reservation into a sale. */

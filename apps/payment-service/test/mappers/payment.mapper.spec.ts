@@ -13,6 +13,7 @@ describe('toPaymentResponse', () => {
       method: PaymentMethod.WALLET,
       status: PaymentStatus.COMPLETED,
       failureReason: null,
+      hasInvoice: false,
       createdAt: '2026-11-29T10:00:00.000Z',
       updatedAt: '2026-11-29T10:00:00.000Z',
     });
@@ -30,9 +31,10 @@ describe('toPaymentResponse', () => {
     });
   });
 
-  it('leaves out where the invoice file is stored, which is internal', () => {
-    const response = toPaymentResponse(aPayment({ invoicePath: '/data/invoices/x.pdf' }));
+  it('says the invoice can be downloaded, without saying where the file is stored', () => {
+    const response = toPaymentResponse(aPayment({ invoicePath: 'c3a1.pdf' }));
 
+    expect(response.hasInvoice).toBe(true);
     expect(response).not.toHaveProperty('invoicePath');
   });
 });

@@ -132,6 +132,7 @@ Runs on port 3003 (`npm run start:dev -- payment-service`). Payments are not cre
 | `GET /api/v1/wallets/:customerId`            | The wallet balance, or 404 `WALLET_NOT_FOUND`                |
 | `GET /api/v1/payments?orderId=&page=&limit=` | Payments, newest first; with `orderId`, that order's payment |
 | `GET /api/v1/payments/:id`                   | One payment                                                  |
+| `GET /api/v1/payments/:id/invoice`           | Download the invoice PDF of a paid payment                   |
 
 A top-up is between ₹0.01 and ₹1,00,000, with at most 2 decimals. A wallet holds at most ₹10,00,000: a top-up past that returns 422 `WALLET_BALANCE_LIMIT_EXCEEDED`.
 
@@ -144,6 +145,8 @@ There is no real payment provider. Each method is a fake gateway with fixed rule
 | `UPI`    | At random, `UPI_FAILURE_RATE` of the time (0 to 1) | `DECLINED`             |
 
 `UPI_FAILURE_RATE` defaults to `0.1` outside production; set it to `0` or `1` to make UPI always pass or always fail.
+
+Every charged payment gets a PDF invoice: the order, its lines, the discount and the total. A worker thread draws it a moment after the payment and writes it to `INVOICE_DIR` (`var/invoices` under the working folder outside production; production must set it). `hasInvoice` on a payment turns true once it can be downloaded; until then the download answers 404 `INVOICE_NOT_FOUND` with reason `NOT_GENERATED_YET`, and a failed payment has none (`NOT_PAID`). An invoice that was not written, because the service stopped first, is drawn when the service starts again.
 
 ```bash
 curl -X POST localhost:3003/api/v1/wallets/11111111-1111-4111-8111-111111111111/top-up \

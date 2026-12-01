@@ -31,6 +31,27 @@ describe('order event payloads', () => {
     ]),
   ];
 
+  const line = {
+    productId: PRODUCT_ID,
+    sku: 'TEE-RED-M',
+    name: 'Red Tee',
+    quantity: 2,
+    unitPrice: 499.5,
+  };
+  accepted.push(
+    [ORDER_PAYMENT_REQUESTED, 'no invoice details (an older order service)', {}],
+    [
+      ORDER_PAYMENT_REQUESTED,
+      'the invoice details',
+      { lines: [line], subtotal: 999, discount: 99.9, couponCode: 'SAVE10' },
+    ],
+    [
+      ORDER_PAYMENT_REQUESTED,
+      'no coupon',
+      { lines: [line], subtotal: 999, discount: 0, couponCode: null },
+    ],
+  );
+
   it.each(accepted)('%s accepts %s', (eventType, _case, overrides) => {
     expect(() =>
       createEvent(eventType, aPayload(eventType, overrides), FROM_REQUEST),
@@ -105,6 +126,30 @@ describe('order event payloads', () => {
       'a missing customerId',
       { customerId: undefined },
       ['payload.customerId'],
+    ],
+    [ORDER_PAYMENT_REQUESTED, 'no lines', { lines: [] }, ['payload.lines']],
+    [
+      ORDER_PAYMENT_REQUESTED,
+      'a line without a name',
+      { lines: [{ productId: PRODUCT_ID, sku: 'TEE-1', quantity: 1, unitPrice: 1 }] },
+      ['payload.lines.0.name'],
+    ],
+    [
+      ORDER_PAYMENT_REQUESTED,
+      'a line price with 3 decimals',
+      {
+        lines: [
+          { productId: PRODUCT_ID, sku: 'TEE-1', name: 'Tee', quantity: 1, unitPrice: 1.005 },
+        ],
+      },
+      ['payload.lines.0.unitPrice'],
+    ],
+    [ORDER_PAYMENT_REQUESTED, 'a negative discount', { discount: -1 }, ['payload.discount']],
+    [
+      ORDER_PAYMENT_REQUESTED,
+      'a coupon code that is a number',
+      { couponCode: 10 },
+      ['payload.couponCode'],
     ],
     [ORDER_CONFIRMED, 'a missing orderId', { orderId: undefined }, ['payload.orderId']],
     [ORDER_CANCELLED, 'an unknown reason', { reason: 'CHANGED_MIND' }, ['payload.reason']],

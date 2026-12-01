@@ -7,7 +7,10 @@ import type { Mocked } from 'vitest';
 import { API_DOCS } from '../../src/constants.js';
 import { PaymentsController } from '../../src/controllers/payments.controller.js';
 import { PaymentStatus } from '../../src/domain/enums.js';
+import { InvoiceNotFoundException } from '../../src/exceptions/invoice-not-found.exception.js';
 import { PaymentNotFoundException } from '../../src/exceptions/payment-not-found.exception.js';
+import { InvoiceService } from '../../src/services/invoice.service.js';
+import { InvoiceUnavailableReason } from '../../src/domain/enums.js';
 import { PaymentsService } from '../../src/services/payments.service.js';
 import { CUSTOMER_ID, ORDER_ID, PAYMENT_ID, aPayment } from '../builders/payment.builder.js';
 
@@ -25,6 +28,7 @@ const PAYMENT_RESPONSE = {
   method: 'WALLET',
   status: 'COMPLETED',
   failureReason: null,
+  hasInvoice: false,
   createdAt: '2026-11-29T10:00:00.000Z',
   updatedAt: '2026-11-29T10:00:00.000Z',
 };
@@ -32,6 +36,9 @@ const PAYMENT_RESPONSE = {
 // The controller runs behind the real HTTP stack; only the service is mocked.
 describe('PaymentsController', () => {
   let app: INestApplication<App>;
+  const invoices: Mocked<Pick<InvoiceService, 'read'>> = {
+    read: vi.fn<InvoiceService['read']>(),
+  };
   const service: PaymentsServiceMock = {
     getById: vi.fn<PaymentsService['getById']>(),
     list: vi.fn<PaymentsService['list']>(),
@@ -41,7 +48,10 @@ describe('PaymentsController', () => {
     const moduleRef = await Test.createTestingModule({
       imports: [CommonModule.forRoot({ serviceName: 'payment-service' })],
       controllers: [PaymentsController],
-      providers: [{ provide: PaymentsService, useValue: service }],
+      providers: [
+        { provide: PaymentsService, useValue: service },
+        { provide: InvoiceService, useValue: invoices },
+      ],
     }).compile();
 
     app = moduleRef.createNestApplication({ bufferLogs: true });
@@ -117,6 +127,57 @@ describe('PaymentsController', () => {
 
       expect((res.body as ErrorResponseBody).code).toBe('VALIDATION_FAILED');
       expect(service.list).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('GET /api/v1/payments/:id/invoice', () => {
+    it('downloads the PDF as an attachment named after the order', async () => {
+      invoices.read.mockResolvedValue({
+        fileName: `invoice-${ORDER_ID}.pdf`,
+        content: Buffer.from('%PDF-1.3 fake'),
+      });
+
+      const res = await http()
+        .get(`${BASE}/${PAYMENT_ID}/invoice`)
+        .buffer(true)
+        .parse((response, done) => {
+          const chunks: Buffer[] = [];
+          response.on('data', (chunk: Buffer) => chunks.push(chunk));
+          response.on('end', () => done(null, Buffer.concat(chunks)));
+        })
+        .expect(200);
+
+      expect(invoices.read).toHaveBeenCalledWith(PAYMENT_ID);
+      expect(res.get('Content-Type')).toBe('application/pdf');
+      expect(res.get('Content-Disposition')).toBe(`attachment; filename="invoice-${ORDER_ID}.pdf"`);
+      expect((res.body as Buffer).toString()).toBe('%PDF-1.3 fake');
+    });
+
+    it('returns 400 INVALID_ID for an ID that is not a UUID', async () => {
+      const res = await http().get(`${BASE}/pay_1/invoice`).expect(400);
+
+      expect((res.body as ErrorResponseBody).code).toBe('INVALID_ID');
+    });
+
+    it('returns 404 PAYMENT_NOT_FOUND for an unknown payment', async () => {
+      invoices.read.mockRejectedValue(new PaymentNotFoundException(PAYMENT_ID));
+
+      const res = await http().get(`${BASE}/${PAYMENT_ID}/invoice`).expect(404);
+
+      expect((res.body as ErrorResponseBody).code).toBe('PAYMENT_NOT_FOUND');
+    });
+
+    it('returns 404 INVOICE_NOT_FOUND with the reason when there is no PDF yet', async () => {
+      invoices.read.mockRejectedValue(
+        new InvoiceNotFoundException(PAYMENT_ID, InvoiceUnavailableReason.NOT_GENERATED_YET),
+      );
+
+      const res = await http().get(`${BASE}/${PAYMENT_ID}/invoice`).expect(404);
+
+      expect(res.body).toMatchObject({
+        code: 'INVOICE_NOT_FOUND',
+        details: { paymentId: PAYMENT_ID, reason: 'NOT_GENERATED_YET' },
+      });
     });
   });
 });

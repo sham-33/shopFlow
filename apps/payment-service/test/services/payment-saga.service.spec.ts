@@ -7,6 +7,7 @@ import { DeclineReason, PaymentMethod, PaymentStatus } from '../../src/domain/en
 import type { ChargeResult, PaymentGateway } from '../../src/gateways/payment-gateway.js';
 import type { PaymentGatewayFactory } from '../../src/gateways/payment-gateway.factory.js';
 import type { NewPayment, PaymentRepository } from '../../src/repository/payment.repository.js';
+import type { InvoiceService } from '../../src/services/invoice.service.js';
 import { PaymentSagaService } from '../../src/services/payment-saga.service.js';
 import {
   CUSTOMER_ID,
@@ -28,6 +29,8 @@ describe('PaymentSagaService', () => {
   let cancelled: {
     [K in keyof CancelledOrderRepository]: ReturnType<typeof vi.fn<CancelledOrderRepository[K]>>;
   };
+  let createInvoice: ReturnType<typeof vi.fn<InvoiceService['create']>>;
+  let committed: boolean;
   let service: PaymentSagaService;
 
   /** The events written to the outbox, in order. */
@@ -48,6 +51,8 @@ describe('PaymentSagaService', () => {
         Promise.resolve(aPayment({ ...payment, id: PAYMENT_ID })),
       ),
       markRefunded: vi.fn<PaymentRepository['markRefunded']>().mockResolvedValue(true),
+      setInvoicePath: vi.fn<PaymentRepository['setInvoicePath']>(),
+      findPaidWithoutInvoice: vi.fn<PaymentRepository['findPaidWithoutInvoice']>(),
     };
     charge = vi.fn<PaymentGateway['charge']>().mockResolvedValue({ charged: true });
     refund = vi.fn<PaymentGateway['refund']>().mockResolvedValue(undefined);
@@ -64,15 +69,22 @@ describe('PaymentSagaService', () => {
         await work();
         return true;
       });
+    committed = false;
+    createInvoice = vi.fn<InvoiceService['create']>().mockResolvedValue(true);
     service = new PaymentSagaService(
       payments,
       { forMethod } as unknown as PaymentGatewayFactory,
       { add: addToOutbox } as unknown as OutboxService,
       { run } as unknown as IdempotentConsumer,
       {
-        transaction: (work: (m: EntityManager) => Promise<unknown>) => work(manager),
+        transaction: async (work: (m: EntityManager) => Promise<unknown>) => {
+          const result = await work(manager);
+          committed = true;
+          return result;
+        },
       } as unknown as DataSource,
       cancelled,
+      { create: createInvoice } as unknown as InvoiceService,
     );
   });
 
@@ -95,6 +107,55 @@ describe('PaymentSagaService', () => {
     );
 
     describe('when the gateway charges', () => {
+      it('asks for the invoice once the payment is committed', async () => {
+        let committedWhenAsked = false;
+        createInvoice.mockImplementation(() => {
+          committedWhenAsked = committed;
+          return Promise.resolve(true);
+        });
+
+        await service.chargeOrder(aPaymentRequest());
+
+        expect(createInvoice).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ id: PAYMENT_ID, status: PaymentStatus.COMPLETED }),
+        );
+        expect(committedWhenAsked).toBe(true);
+      });
+
+      it('keeps the invoice details of the request with the payment', async () => {
+        const line = {
+          productId: ORDER_ID,
+          sku: 'TEE-1',
+          name: 'Tee',
+          quantity: 2,
+          unitPrice: 499.5,
+        };
+
+        await service.chargeOrder(
+          aPaymentRequest({ lines: [line], subtotal: 999, discount: 0, couponCode: null }),
+        );
+
+        expect(payments.insert).toHaveBeenCalledWith(
+          expect.objectContaining({
+            invoiceDetails: {
+              lines: [
+                {
+                  productId: ORDER_ID,
+                  sku: 'TEE-1',
+                  name: 'Tee',
+                  quantity: 2,
+                  unitPricePaise: 49950,
+                },
+              ],
+              subtotalPaise: 99900,
+              discountPaise: 0,
+              couponCode: null,
+            },
+          }),
+          manager,
+        );
+      });
+
       it('stores a COMPLETED payment', async () => {
         await service.chargeOrder(aPaymentRequest({ paymentMethod: PaymentMethod.CARD }));
 
@@ -107,6 +168,7 @@ describe('PaymentSagaService', () => {
             method: PaymentMethod.CARD,
             status: PaymentStatus.COMPLETED,
             failureReason: null,
+            invoiceDetails: null,
           },
           manager,
         );
@@ -144,6 +206,12 @@ describe('PaymentSagaService', () => {
           }),
           manager,
         );
+      });
+
+      it('asks for no invoice: nothing was paid', async () => {
+        await service.chargeOrder(aPaymentRequest());
+
+        expect(createInvoice).not.toHaveBeenCalled();
       });
 
       it('writes PaymentFailed with the reason, caused by the request', async () => {
@@ -222,6 +290,7 @@ describe('PaymentSagaService', () => {
       run.mockResolvedValue(false);
 
       expect(await service.chargeOrder(aPaymentRequest())).toBe(false);
+      expect(createInvoice).not.toHaveBeenCalled();
 
       expect(charge).not.toHaveBeenCalled();
       expect(addToOutbox).not.toHaveBeenCalled();

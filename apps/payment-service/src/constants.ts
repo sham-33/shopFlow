@@ -65,3 +65,14 @@ export const CONSUMER_NAMES = {
   /** Refunds the completed payment of each OrderCancelled. */
   REFUND: 'payment-service.refund',
 } as const;
+
+// Invoices (docs/plan.md, section 8.3)
+
+/** Where invoice PDFs are written outside production when INVOICE_DIR is not set. */
+export const LOCAL_INVOICE_DIR = 'var/invoices';
+
+/** Invoice threads kept ready: drawing a PDF is short and payments come one at a time. */
+export const INVOICE_WORKER_MIN_THREADS = 1;
+
+/** Missing invoices drawn per round when the service starts. */
+export const INVOICE_CATCH_UP_BATCH = 100;

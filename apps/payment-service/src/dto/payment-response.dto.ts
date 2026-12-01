@@ -33,6 +33,12 @@ export class PaymentResponseDto {
   })
   public failureReason: string | null;
 
+  @ApiProperty({
+    description: 'Whether the invoice PDF can be downloaded at GET /api/v1/payments/{id}/invoice',
+    example: true,
+  })
+  public hasInvoice: boolean;
+
   @ApiProperty({ format: 'date-time', example: '2026-11-29T10:00:00.000Z' })
   public createdAt: string;
 

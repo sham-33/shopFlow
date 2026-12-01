@@ -1,6 +1,6 @@
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
-import { builtCsvWorkerFile, CsvWorkerPool } from '../../src/workers/csv-worker.pool.js';
+import { CsvWorkerPool } from '../../src/workers/csv-worker.pool.js';
 import { parseProductRows } from '../../src/workers/parse-product-rows.js';
 
 /** A chunk of rows, every third one bad. */
@@ -45,9 +45,5 @@ describe('CsvWorkerPool', () => {
 
   it('uses at least 2 threads and leaves one core for the main thread', () => {
     expect(pool.maxThreads).toBe(Math.max(2, availableParallelism() - 1));
-  });
-
-  it('finds the built worker next to main.js', () => {
-    expect(builtCsvWorkerFile()).toMatch(/[\\/]workers[\\/]csv-import\.worker\.js$/);
   });
 });

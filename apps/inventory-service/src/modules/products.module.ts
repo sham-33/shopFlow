@@ -1,3 +1,4 @@
+import { builtWorkerFile } from '@app/common';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ImportsController } from '../controllers/imports.controller.js';
@@ -11,11 +12,7 @@ import { TypeOrmImportJobRepository } from '../repository/typeorm-import-job.rep
 import { TypeOrmProductRepository } from '../repository/typeorm-product.repository.js';
 import { ProductImportService } from '../services/product-import.service.js';
 import { ProductsService } from '../services/products.service.js';
-import {
-  builtCsvWorkerFile,
-  CSV_WORKER_POOL_OPTIONS,
-  CsvWorkerPool,
-} from '../workers/csv-worker.pool.js';
+import { CSV_WORKER_POOL_OPTIONS, CsvWorkerPool } from '../workers/csv-worker.pool.js';
 
 @Module({
   imports: [TypeOrmModule.forFeature([Product, Stock, ImportJob])],
@@ -24,7 +21,10 @@ import {
     ProductsService,
     ProductImportService,
     CsvWorkerPool,
-    { provide: CSV_WORKER_POOL_OPTIONS, useFactory: () => ({ filename: builtCsvWorkerFile() }) },
+    {
+      provide: CSV_WORKER_POOL_OPTIONS,
+      useFactory: () => ({ filename: builtWorkerFile('csv-import') }),
+    },
     { provide: PRODUCT_REPOSITORY, useClass: TypeOrmProductRepository },
     { provide: IMPORT_JOB_REPOSITORY, useClass: TypeOrmImportJobRepository },
   ],

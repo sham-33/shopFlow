@@ -15,6 +15,8 @@ describe('PaymentsService', () => {
       findByOrderId: vi.fn<PaymentRepository['findByOrderId']>(),
       insert: vi.fn<PaymentRepository['insert']>(),
       markRefunded: vi.fn<PaymentRepository['markRefunded']>(),
+      setInvoicePath: vi.fn<PaymentRepository['setInvoicePath']>(),
+      findPaidWithoutInvoice: vi.fn<PaymentRepository['findPaidWithoutInvoice']>(),
     };
     service = new PaymentsService(payments);
   });

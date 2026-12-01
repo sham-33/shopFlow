@@ -11,6 +11,23 @@ import {
 import { FAILURE_REASON_MAX_LENGTH } from '../constants.js';
 import { PaymentMethod, PaymentStatus } from '../domain/enums.js';
 
+/** One order line as the invoice shows it. Money in paise. */
+export interface InvoiceLineDetails {
+  productId: string;
+  sku: string;
+  name: string;
+  quantity: number;
+  unitPricePaise: number;
+}
+
+/** What the invoice shows besides the total, as the order service sent it. Money in paise. */
+export interface InvoiceDetails {
+  lines: InvoiceLineDetails[];
+  subtotalPaise: number;
+  discountPaise: number;
+  couponCode: string | null;
+}
+
 /**
  * The payment for one order. The unique order_id is a business guard: even a
  * bug can never charge the same order twice.
@@ -61,7 +78,14 @@ export class Payment {
   })
   public failureReason: string | null;
 
-  /** Where the invoice PDF was written (Week 5), or null until then. */
+  /**
+   * The order's lines, subtotal, discount and coupon, kept so the invoice can
+   * be drawn again at any time. Null when the order service did not send them.
+   */
+  @Column({ name: 'invoice_details', type: 'jsonb', nullable: true })
+  public invoiceDetails: InvoiceDetails | null;
+
+  /** The invoice PDF's file name in INVOICE_DIR, once it is written; null until then. */
   @Column({ name: 'invoice_path', type: 'varchar', length: 255, nullable: true })
   public invoicePath: string | null;
 

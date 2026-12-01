@@ -14,6 +14,7 @@ export function toPaymentResponse(payment: Payment): PaymentResponseDto {
     method: payment.method,
     status: payment.status,
     failureReason: payment.failureReason,
+    hasInvoice: payment.invoicePath !== null,
     createdAt: payment.createdAt.toISOString(),
     updatedAt: payment.updatedAt.toISOString(),
   };

@@ -87,12 +87,53 @@ describe('toOrderPaymentRequestedPayload', () => {
       paymentMethod: PaymentMethod.CARD,
     });
 
-    expect(toOrderPaymentRequestedPayload(order)).toEqual({
+    expect(toOrderPaymentRequestedPayload(order)).toMatchObject({
       orderId: ORDER_ID,
       customerId: CUSTOMER_ID,
       amount: 1079.09,
       currency: 'INR',
       paymentMethod: PaymentMethod.CARD,
+    });
+  });
+
+  it('carries what the invoice shows: the lines with names, the subtotal, the discount and the coupon', () => {
+    const order = anOrder({
+      subtotalPaise: 119899,
+      discountPaise: 11990,
+      totalPaise: 107909,
+      couponCode: 'SAVE10',
+      items: [
+        anOrderItem({
+          productId: SHIRT_ID,
+          sku: 'TSHIRT-RED-M',
+          productName: 'Red T-shirt (M)',
+          quantity: 2,
+          unitPricePaise: 49950,
+        }),
+        anOrderItem({
+          productId: MUG_ID,
+          sku: 'MUG-BLUE',
+          productName: 'Blue Mug',
+          quantity: 1,
+          unitPricePaise: 19999,
+        }),
+      ],
+    });
+
+    expect(toOrderPaymentRequestedPayload(order)).toMatchObject({
+      lines: [
+        {
+          productId: SHIRT_ID,
+          sku: 'TSHIRT-RED-M',
+          name: 'Red T-shirt (M)',
+          quantity: 2,
+          unitPrice: 499.5,
+        },
+        { productId: MUG_ID, sku: 'MUG-BLUE', name: 'Blue Mug', quantity: 1, unitPrice: 199.99 },
+      ],
+      subtotal: 1198.99,
+      discount: 119.9,
+      couponCode: 'SAVE10',
     });
   });
 
@@ -102,9 +143,11 @@ describe('toOrderPaymentRequestedPayload', () => {
     expect(toOrderPaymentRequestedPayload(order).amount).toBe(0);
   });
 
-  it('needs no items, because the payment service charges the total', () => {
+  it('refuses an order loaded without its items, instead of asking for an invoice without lines', () => {
     const order = anOrder({ items: undefined });
 
-    expect(() => toOrderPaymentRequestedPayload(order)).not.toThrow();
+    expect(() => toOrderPaymentRequestedPayload(order)).toThrow(
+      `Order ${ORDER_ID} has no items loaded`,
+    );
   });
 });

@@ -25,6 +25,9 @@ import {
   toPaymentRefundedPayload,
 } from '../mappers/payment-event.mapper.js';
 import { PAYMENT_REPOSITORY, type PaymentRepository } from '../repository/payment.repository.js';
+import { InvoiceService } from './invoice.service.js';
+import { toInvoiceDetails } from '../mappers/invoice.mapper.js';
+import type { Payment } from '../entities/payment.entity.js';
 
 /**
  * The payment service's steps of the Saga (docs/plan.md, section 5): charge
@@ -42,6 +45,7 @@ export class PaymentSagaService {
     private readonly idempotent: IdempotentConsumer,
     private readonly dataSource: DataSource,
     @Inject(CANCELLED_ORDER_REPOSITORY) private readonly cancelled: CancelledOrderRepository,
+    private readonly invoices: InvoiceService,
   ) {}
 
   /**
@@ -55,9 +59,12 @@ export class PaymentSagaService {
    *
    * @returns false if this request was already handled.
    */
-  public chargeOrder(request: EventEnvelope<EventType.ORDER_PAYMENT_REQUESTED>): Promise<boolean> {
+  public async chargeOrder(
+    request: EventEnvelope<EventType.ORDER_PAYMENT_REQUESTED>,
+  ): Promise<boolean> {
     const order = request.payload;
-    return this.dataSource.transaction((manager) =>
+    let paid: Payment | undefined;
+    const handled = await this.dataSource.transaction((manager) =>
       this.idempotent.run(manager, CONSUMER_NAMES.CHARGE, request.eventId, async () => {
         // Retry topics do not keep the order of events: a request can come
         // after its OrderCancelled. Charging then would take money no one refunds.
@@ -85,9 +92,11 @@ export class PaymentSagaService {
             method: order.paymentMethod,
             status: result.charged ? PaymentStatus.COMPLETED : PaymentStatus.FAILED,
             failureReason: result.charged ? null : result.reason,
+            invoiceDetails: toInvoiceDetails(order),
           },
           manager,
         );
+        paid = result.charged ? payment : undefined;
         const answer: AnyEvent = result.charged
           ? createEvent(
               EventType.PAYMENT_COMPLETED,
@@ -105,6 +114,12 @@ export class PaymentSagaService {
         );
       }),
     );
+    if (paid) {
+      // After the commit, outside the transaction: drawing a PDF is slow, and
+      // a failure must not undo the payment. A missed invoice is drawn at the next start.
+      void this.invoices.create(paid);
+    }
+    return handled;
   }
 
   /**

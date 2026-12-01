@@ -173,7 +173,7 @@ There is no real payment gateway. Each payment method is a **fake gateway class*
 
 | Table                                   | Important columns                                                                                                                                                                                                                    |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `payments`                            | `id`, `order_id` (unique, so one order is never charged twice), `customer_id`, `amount`, `currency`, `method`, `status` (COMPLETED, FAILED, REFUNDED), `failure_reason`, `invoice_path`, `created_at` |
+| `payments`                            | `id`, `order_id` (unique, so one order is never charged twice), `customer_id`, `amount`, `currency`, `method`, `status` (COMPLETED, FAILED, REFUNDED), `failure_reason`, `invoice_details` (the order's lines, subtotal, discount and coupon, for the invoice), `invoice_path`, `created_at` |
 | `wallets`                             | `customer_id`, `balance`, `version`                                                                                                                                                                                            |
 | `outbox_events`, `processed_events` | Reliability tables (section 7)                                                                                                                                                                                                       |
 | `cancelled_orders`                    | `order_id`, `reason`, `cancelled_at`: orders already cancelled, so a late payment request is refused (section 5.3) |
@@ -819,7 +819,7 @@ Goal: the complete happy path and every failure path work end to end.
 Goal: heavy work off the main thread, and tests that prove the system is correct.
 
 - [x] Piscina pool for CSV bulk import with `import_jobs` progress tracking
-- [ ] Piscina pool for invoice PDFs and the invoice download API
+- [x] Piscina pool for invoice PDFs and the invoice download API
 - [ ] Benchmark import time and API latency with and without workers; record the real numbers
 - [ ] Testcontainers integration tests: API, repository, outbox, idempotency, DLT
 - [ ] The no-overselling concurrency test

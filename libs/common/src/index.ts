@@ -23,3 +23,4 @@ export * from './swagger/setup-swagger.js';
 export * from './validation/parse-id.pipe.js';
 export * from './validation/trim-strings.pipe.js';
 export * from './validation/validation.pipe.js';
+export * from './workers/worker-pool.js';

@@ -1,7 +1,7 @@
 import type { PageRequest } from '@app/common';
 import type { EntityManager } from 'typeorm';
 import type { PaymentMethod, PaymentStatus } from '../domain/enums.js';
-import type { Payment } from '../entities/payment.entity.js';
+import type { InvoiceDetails, Payment } from '../entities/payment.entity.js';
 
 /** What to store for a new payment. Money in paise. */
 export interface NewPayment {
@@ -13,6 +13,7 @@ export interface NewPayment {
   status: PaymentStatus;
   /** Set exactly when the status is FAILED. */
   failureReason: string | null;
+  invoiceDetails: InvoiceDetails | null;
 }
 
 export interface PaymentFilter {
@@ -37,6 +38,15 @@ export interface PaymentRepository {
    * false, changing nothing, if it is no longer COMPLETED.
    */
   markRefunded(id: string, manager?: EntityManager): Promise<boolean>;
+
+  /** Records the file name of the payment's invoice PDF. */
+  setInvoicePath(id: string, fileName: string, manager?: EntityManager): Promise<void>;
+
+  /**
+   * Payments that were charged (COMPLETED, or REFUNDED later) but have no
+   * invoice file yet, oldest first, at most `limit`.
+   */
+  findPaidWithoutInvoice(limit: number, manager?: EntityManager): Promise<Payment[]>;
 
   /** One page of payments, newest first. */
   list(filter: PaymentFilter, page: PageRequest): Promise<{ items: Payment[]; totalItems: number }>;

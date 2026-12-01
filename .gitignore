@@ -8,6 +8,9 @@ dist/
 # Tests
 coverage/
 
+# Files the services write locally (invoice PDFs)
+var/
+
 # Environment (commit .env.example, never real secrets)
 .env
 .env.*

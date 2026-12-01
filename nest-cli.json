@@ -67,7 +67,13 @@
       "entryFile": "main",
       "sourceRoot": "apps/payment-service/src",
       "compilerOptions": {
-        "tsConfigPath": "apps/payment-service/tsconfig.app.json"
+        "tsConfigPath": "apps/payment-service/tsconfig.app.json",
+        "builder": {
+          "type": "rspack",
+          "options": {
+            "configPath": "apps/payment-service/rspack.config.mjs"
+          }
+        }
       }
     }
   }

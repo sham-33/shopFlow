@@ -38,6 +38,7 @@ export function aPayment(overrides: Partial<Payment> = {}): Payment {
     method: PaymentMethod.WALLET,
     status: PaymentStatus.COMPLETED,
     failureReason: null,
+    invoiceDetails: null,
     invoicePath: null,
     createdAt: AT,
     updatedAt: AT,
