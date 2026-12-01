@@ -23,6 +23,7 @@
     "test:int": "vitest run --project integration",
     "typeorm": "tsx --tsconfig tsconfig.spec.json node_modules/typeorm/cli.js",
     "e2e:saga": "tsx --tsconfig tsconfig.spec.json scripts/saga-scenarios.ts",
+    "bench:import": "tsx --tsconfig tsconfig.spec.json scripts/benchmark-import.ts",
     "dlt:replay": "tsx --tsconfig tsconfig.spec.json scripts/replay-dlt.ts",
     "migration:generate:inventory": "npm run typeorm -- migration:generate -d apps/inventory-service/src/config/data-source.ts",
     "migration:run:inventory": "npm run typeorm -- migration:run -d apps/inventory-service/src/config/data-source.ts",

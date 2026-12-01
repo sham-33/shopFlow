@@ -8,8 +8,10 @@ import type { NewOutboxEvent, OutboxRepository } from './outbox.repository.js';
 export class TypeOrmOutboxRepository implements OutboxRepository {
   constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
 
-  public async add(event: NewOutboxEvent, manager?: EntityManager): Promise<void> {
-    await (manager ?? this.dataSource.manager).insert(OutboxEvent, event);
+  public async add(events: readonly NewOutboxEvent[], manager?: EntityManager): Promise<void> {
+    // One multi-row INSERT. created_at is clock_timestamp(), taken row by
+    // row, so the rows keep the given order.
+    await (manager ?? this.dataSource.manager).insert(OutboxEvent, [...events]);
   }
 
   public async claimUnpublished(limit: number, manager: EntityManager): Promise<OutboxEvent[]> {

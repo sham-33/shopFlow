@@ -17,13 +17,15 @@ describe('TypeOrmOutboxRepository (Postgres)', () => {
 
   const addFor = async (orderId: string): Promise<string> => {
     const event = anEvent(orderId);
-    await outbox.add({
-      id: event.eventId,
-      topic: 'orders.events',
-      messageKey: orderId,
-      eventType: event.eventType,
-      payload: event,
-    });
+    await outbox.add([
+      {
+        id: event.eventId,
+        topic: 'orders.events',
+        messageKey: orderId,
+        eventType: event.eventType,
+        payload: event,
+      },
+    ]);
     return event.eventId;
   };
 
@@ -71,6 +73,22 @@ describe('TypeOrmOutboxRepository (Postgres)', () => {
     expect(row.parkedAt).toBeInstanceOf(Date);
   });
 
+  it('writes many events in one insert and claims them in the order given', async () => {
+    const events = [ORDER_A, ORDER_B, ORDER_A].map((orderId) => anEvent(orderId));
+
+    await outbox.add(
+      events.map((event) => ({
+        id: event.eventId,
+        topic: 'orders.events',
+        messageKey: event.aggregateId,
+        eventType: event.eventType,
+        payload: event,
+      })),
+    );
+
+    expect(await claimed()).toEqual(events.map(({ eventId }) => eventId));
+  });
+
   it('claims events in the order they were written, not the order their transactions began', async () => {
     let writtenLater = '';
     let otherCommitted = (): void => undefined;
@@ -84,13 +102,15 @@ describe('TypeOrmOutboxRepository (Postgres)', () => {
       const event = anEvent(ORDER_A);
       writtenLater = event.eventId;
       await outbox.add(
-        {
-          id: event.eventId,
-          topic: 'orders.events',
-          messageKey: ORDER_A,
-          eventType: event.eventType,
-          payload: event,
-        },
+        [
+          {
+            id: event.eventId,
+            topic: 'orders.events',
+            messageKey: ORDER_A,
+            eventType: event.eventType,
+            payload: event,
+          },
+        ],
         manager,
       );
     });

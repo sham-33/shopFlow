@@ -12,8 +12,11 @@ export interface NewOutboxEvent {
 }
 
 export interface OutboxRepository {
-  /** Pass the manager of the business transaction, so the event is saved with the change. */
-  add(event: NewOutboxEvent, manager?: EntityManager): Promise<void>;
+  /**
+   * Stores the events with one INSERT, in the given order. Pass the manager of
+   * the business transaction, so they are saved with the change.
+   */
+  add(events: readonly NewOutboxEvent[], manager?: EntityManager): Promise<void>;
 
   /**
    * The oldest unpublished events that are not parked, up to `limit`, locked

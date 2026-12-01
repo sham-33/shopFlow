@@ -19,8 +19,8 @@ import {
   type ImportJobRepository,
 } from '../repository/import-job.repository.js';
 import { PRODUCT_REPOSITORY, type ProductRepository } from '../repository/product.repository.js';
-import { CsvWorkerPool } from '../workers/csv-worker.pool.js';
-import type { ParsedProduct } from '../workers/parse-product-rows.js';
+import { CSV_CHUNK_PARSER, type CsvChunkParser } from '../workers/csv-chunk-parser.js';
+import type { ParsedChunk, ParsedProduct } from '../workers/parse-product-rows.js';
 
 /** An uploaded CSV, decoded as UTF-8. */
 export interface ImportFile {
@@ -36,8 +36,9 @@ export interface StartedImport {
 
 /**
  * CSV bulk import of products (docs/plan.md, section 8.2). The request gets
- * its job at once; the rows are parsed and validated by worker threads
- * while the main thread inserts the valid ones and records the progress.
+ * its job at once; the rows are parsed and validated by worker threads (the
+ * CsvChunkParser) while the main thread inserts the valid ones and records
+ * the progress.
  */
 @Injectable()
 export class ProductImportService {
@@ -46,7 +47,7 @@ export class ProductImportService {
   constructor(
     @Inject(PRODUCT_REPOSITORY) private readonly products: ProductRepository,
     @Inject(IMPORT_JOB_REPOSITORY) private readonly jobs: ImportJobRepository,
-    private readonly pool: CsvWorkerPool,
+    @Inject(CSV_CHUNK_PARSER) private readonly parser: CsvChunkParser,
     private readonly outbox: OutboxService,
     private readonly dataSource: DataSource,
   ) {}
@@ -80,17 +81,27 @@ export class ProductImportService {
     const startedAt = Date.now();
     const errors = new ErrorList();
     try {
-      // Every chunk goes to the pool now: it parses as many at once as it has
-      // threads and queues the rest. Results are inserted in file order, so
-      // of two rows with one SKU the first wins.
-      const parsing = chunk(lines, IMPORT_CHUNK_ROWS).map((part) => this.pool.run(part));
-      // A failure is handled where the chunk is awaited, not as an unhandled rejection.
-      for (const parsed of parsing) {
-        parsed.catch(() => undefined);
+      // At most `concurrency` chunks are parsing at once: the next starts
+      // as one is used. Results are inserted in file order, so of two rows
+      // with one SKU the first wins.
+      const chunks = chunk(lines, IMPORT_CHUNK_ROWS);
+      const parsing: Promise<ParsedChunk>[] = [];
+      const startNext = (): void => {
+        const next = chunks[parsing.length];
+        if (next) {
+          const parsed = this.parser.run(next);
+          // A failure is handled where the chunk is awaited, not as an unhandled rejection.
+          parsed.catch(() => undefined);
+          parsing.push(parsed);
+        }
+      };
+      for (let i = 0; i < this.parser.concurrency; i += 1) {
+        startNext();
       }
       let added = 0;
-      for (const parsed of parsing) {
-        const { products, errors: invalid } = await parsed;
+      for (let i = 0; i < chunks.length; i += 1) {
+        const { products, errors: invalid } = await (parsing[i] as Promise<ParsedChunk>);
+        startNext();
         for (const batch of chunk(products, IMPORT_INSERT_BATCH_ROWS)) {
           added += await this.dataSource.transaction((manager) =>
             this.insertBatch(jobId, batch, errors, manager),
@@ -146,16 +157,16 @@ export class ProductImportService {
         refused.push({ line, message: `sku ${sku} already exists` });
       }
     }
-    for (const product of inserted) {
-      await this.outbox.add(
-        manager,
+    await this.outbox.addMany(
+      manager,
+      inserted.map((product) =>
         createEvent(
           EventType.PRODUCT_UPDATED,
           toProductUpdatedPayload(product),
           currentEventContext(),
         ),
-      );
-    }
+      ),
+    );
     await this.jobs.recordProgress(
       jobId,
       {

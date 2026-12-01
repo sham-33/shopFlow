@@ -46,4 +46,8 @@ describe('CsvWorkerPool', () => {
   it('uses at least 2 threads and leaves one core for the main thread', () => {
     expect(pool.maxThreads).toBe(Math.max(2, availableParallelism() - 1));
   });
+
+  it('parses as many chunks at once as it has threads', () => {
+    expect(pool.concurrency).toBe(pool.maxThreads);
+  });
 });

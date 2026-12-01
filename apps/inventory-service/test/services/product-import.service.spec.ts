@@ -1,4 +1,4 @@
-import { type AnyEvent, EventType } from '@app/contracts';
+import { EventType } from '@app/contracts';
 import type { OutboxService } from '@app/messaging';
 import { Logger } from '@nestjs/common';
 import type { DataSource, EntityManager } from 'typeorm';
@@ -14,7 +14,7 @@ import type {
 } from '../../src/repository/import-job.repository.js';
 import type { NewProduct, ProductRepository } from '../../src/repository/product.repository.js';
 import { ProductImportService } from '../../src/services/product-import.service.js';
-import type { CsvWorkerPool } from '../../src/workers/csv-worker.pool.js';
+import type { CsvChunkParser } from '../../src/workers/csv-chunk-parser.js';
 import { parseProductRows } from '../../src/workers/parse-product-rows.js';
 import { IMPORT_JOB_ID, anImportJob } from '../builders/product.builder.js';
 
@@ -28,8 +28,8 @@ describe('ProductImportService', () => {
   const manager = { name: 'transaction manager' } as unknown as EntityManager;
   let products: Mocked<Pick<ProductRepository, 'insertMany'>>;
   let jobs: Mocked<ImportJobRepository>;
-  let runChunk: ReturnType<typeof vi.fn<CsvWorkerPool['run']>>;
-  let addToOutbox: ReturnType<typeof vi.fn<OutboxService['add']>>;
+  let runChunk: ReturnType<typeof vi.fn<CsvChunkParser['run']>>;
+  let addToOutbox: ReturnType<typeof vi.fn<OutboxService['addMany']>>;
   let transaction: ReturnType<typeof vi.fn>;
   let service: ProductImportService;
 
@@ -77,16 +77,16 @@ describe('ProductImportService', () => {
       finish: vi.fn<ImportJobRepository['finish']>().mockResolvedValue(undefined),
     };
     // The worker's own code, without the thread.
-    runChunk = vi.fn<CsvWorkerPool['run']>((lines: CsvLine[]) =>
+    runChunk = vi.fn<CsvChunkParser['run']>((lines: CsvLine[]) =>
       Promise.resolve(parseProductRows(lines)),
     );
-    addToOutbox = vi.fn<OutboxService['add']>().mockResolvedValue(undefined);
+    addToOutbox = vi.fn<OutboxService['addMany']>().mockResolvedValue(undefined);
     transaction = vi.fn((work: (m: EntityManager) => Promise<unknown>) => work(manager));
     service = new ProductImportService(
       products as unknown as ProductRepository,
       jobs,
-      { run: runChunk } as unknown as CsvWorkerPool,
-      { add: addToOutbox } as unknown as OutboxService,
+      { run: runChunk, concurrency: 2 },
+      { addMany: addToOutbox } as unknown as OutboxService,
       { transaction } as unknown as DataSource,
     );
   });
@@ -193,17 +193,18 @@ describe('ProductImportService', () => {
       expect(transaction).toHaveBeenCalledTimes(3);
     });
 
-    it('writes one ProductUpdated per product added, in the transaction that adds it', async () => {
+    it('writes one ProductUpdated per product added, with one write per batch, in its transaction', async () => {
       const { finished } = await service.start({
         fileName: 'p.csv',
-        content: csv(...validRows(3)),
+        content: csv(...validRows(600)),
       });
       await finished;
 
-      const events = addToOutbox.mock.calls.map(([m, event]): [unknown, AnyEvent] => [m, event]);
-      expect(events).toHaveLength(3);
-      expect(events.every(([m]) => m === manager)).toBe(true);
-      expect(events[0]?.[1]).toMatchObject({
+      expect(addToOutbox.mock.calls.map(([m, events]) => [m === manager, events.length])).toEqual([
+        [true, 500],
+        [true, 100],
+      ]);
+      expect(addToOutbox.mock.calls[0]?.[1][0]).toMatchObject({
         eventType: EventType.PRODUCT_UPDATED,
         payload: { sku: 'TEE-1', name: 'Tee 1', price: 499.5, active: true },
       });
@@ -261,6 +262,34 @@ describe('ProductImportService', () => {
 
       expect(progress().failedRows).toBe(1500);
       expect(progress().errors).toHaveLength(1000);
+    });
+
+    it('keeps only as many chunks parsing as the parser runs at once, starting the next as one is used', async () => {
+      const started: number[] = [];
+      const finish: (() => void)[] = [];
+      runChunk.mockImplementation(
+        (lines) =>
+          new Promise((resolve) => {
+            started.push(lines[0]?.line ?? 0);
+            finish.push(() => resolve(parseProductRows(lines)));
+          }),
+      );
+
+      const { finished } = await service.start({
+        fileName: 'p.csv',
+        content: csv(...validRows(8000)),
+      });
+
+      // concurrency 2: chunks 1 and 2 start; the rest wait.
+      expect(started).toEqual([2, 2002]);
+      finish[0]?.();
+      await vi.waitFor(() => expect(started).toEqual([2, 2002, 4002]));
+      finish[1]?.();
+      await vi.waitFor(() => expect(started).toEqual([2, 2002, 4002, 6002]));
+      finish[2]?.();
+      finish[3]?.();
+      await finished;
+      expect(insertedSkus()).toHaveLength(8000);
     });
 
     it('adds the rows in file order even when a later chunk is parsed first', async () => {

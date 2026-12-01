@@ -1,5 +1,5 @@
 import { builtWorkerFile } from '@app/common';
-import { Module } from '@nestjs/common';
+import { Logger, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ImportsController } from '../controllers/imports.controller.js';
 import { ProductsController } from '../controllers/products.controller.js';
@@ -12,7 +12,10 @@ import { TypeOrmImportJobRepository } from '../repository/typeorm-import-job.rep
 import { TypeOrmProductRepository } from '../repository/typeorm-product.repository.js';
 import { ProductImportService } from '../services/product-import.service.js';
 import { ProductsService } from '../services/products.service.js';
-import { CSV_WORKER_POOL_OPTIONS, CsvWorkerPool } from '../workers/csv-worker.pool.js';
+import { CsvImportParser, readCsvImportParser } from '../config/import.config.js';
+import { CSV_CHUNK_PARSER, type CsvChunkParser } from '../workers/csv-chunk-parser.js';
+import { CsvWorkerPool } from '../workers/csv-worker.pool.js';
+import { MainThreadCsvParser } from '../workers/main-thread-csv.parser.js';
 
 @Module({
   imports: [TypeOrmModule.forFeature([Product, Stock, ImportJob])],
@@ -20,10 +23,16 @@ import { CSV_WORKER_POOL_OPTIONS, CsvWorkerPool } from '../workers/csv-worker.po
   providers: [
     ProductsService,
     ProductImportService,
-    CsvWorkerPool,
     {
-      provide: CSV_WORKER_POOL_OPTIONS,
-      useFactory: () => ({ filename: builtWorkerFile('csv-import') }),
+      // Read at start-up: worker threads unless CSV_IMPORT_PARSER=main-thread (for benchmarks).
+      provide: CSV_CHUNK_PARSER,
+      useFactory: (): CsvChunkParser => {
+        const where = readCsvImportParser();
+        new Logger(ProductsModule.name).log(`CSV import parses on: ${where}`);
+        return where === CsvImportParser.WORKERS
+          ? new CsvWorkerPool({ filename: builtWorkerFile('csv-import') })
+          : new MainThreadCsvParser();
+      },
     },
     { provide: PRODUCT_REPOSITORY, useClass: TypeOrmProductRepository },
     { provide: IMPORT_JOB_REPOSITORY, useClass: TypeOrmImportJobRepository },

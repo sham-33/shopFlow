@@ -191,6 +191,34 @@ npm run dlt:replay -- inventory-service --all            # retry all
 
 Retries can change the order in which one order's events are handled, so the inventory and payment services remember cancelled orders (`cancelled_orders`) and skip a reservation or charge that arrives after the cancellation.
 
+## Benchmarks
+
+Real numbers from `npm run bench:import`: a 50,000-row CSV imported into a running inventory service, while `GET /api/v1/products?limit=20` is called back to back, first for 3 s with the service idle, then for the whole import. "Main thread" is the same import with `CSV_IMPORT_PARSER=main-thread`, which parses each 2,000-row chunk on the event loop instead of in a worker thread. Each mode ran twice, alternating; the ranges cover both runs.
+
+Machine: Apple M4 (10 cores), 24 GB RAM, Node 24.22.3. Postgres and Kafka ran in Docker on the same machine; only the inventory service was running. Idle, `GET /products` answers in 14–16 ms at p50.
+
+**First version: one outbox insert per product**
+
+| Parsing     | Import time | During the import: p50 | p95      | p99      | max        |
+| ----------- | ----------- | ---------------------- | -------- | -------- | ---------- |
+| Workers     | 17.0–20.0 s | 24–26 ms               | 35–36 ms | 41–48 ms | 59–61 ms   |
+| Main thread | 17.1–20.6 s | 21–30 ms               | 34–50 ms | 55–80 ms | 109–165 ms |
+
+**Now: one outbox insert per 500-product batch** (`OutboxService.addMany`)
+
+| Parsing     | Import time | During the import: p50 | p95      | p99      | max        |
+| ----------- | ----------- | ---------------------- | -------- | -------- | ---------- |
+| Workers     | 5.0–5.2 s   | 32 ms                  | 48–50 ms | 61–76 ms | 96–104 ms  |
+| Main thread | 5.4–5.5 s   | 32–35 ms               | 65–67 ms | 85–87 ms | 120–124 ms |
+
+What the numbers say:
+
+- The import was bound by database writes, not parsing: one outbox insert per product made it take 17–20 s whichever thread parsed. Writing each batch's 500 events with one insert cut it to about 5 s, 3.5× faster.
+- Parsing and validating 50,000 rows costs about 540 ms of CPU (22 ms per 2,000-row chunk). On the main thread, every chunk holds up the event loop: the slowest `GET /products` calls reached 109–165 ms, against about 60 ms with worker threads. In the faster import, worker threads keep p95 and p99 about 25% lower.
+- The rest of the slowdown during an import is main-thread work that worker threads do not take: building and validating the 50,000 `ProductUpdated` events (also about 540 ms of CPU) and relaying them to Kafka. Moving event creation off the main thread is the next step if that matters.
+
+To run it yourself: start the infrastructure and the inventory service (`CSV_IMPORT_PARSER=main-thread` for the comparison), then `npm run bench:import -- --rows 50000 --label workers`. It creates products named `BENCH-…`.
+
 ## Database migrations
 
 The schema changes only through TypeORM migrations; `synchronize` is off. Each service's migrations live in `apps/<service>/src/migrations/`.
@@ -225,6 +253,7 @@ Services connect with `TYPEORM_HOST`, `TYPEORM_PORT`, `TYPEORM_USERNAME`, `TYPEO
 | `npm test`                        | Unit tests (`*.spec.ts`)                                                                 |
 | `npm run test:cov`                | Unit tests with the coverage gate                                                        |
 | `npm run test:int`                | Integration tests (`*.int-spec.ts`) on a throwaway Postgres; needs Docker                |
+| `npm run bench:import`            | Benchmark the CSV import and API latency against the running inventory service           |
 | `npm run e2e:saga`                | The Saga scenarios 1-4 against the running services; `-- --service-down` runs scenario 5 |
 | `npm run dlt:replay -- <service>` | List a service's dead letters; add `--event-id <id>` or `--all` to retry them            |
 | `npm run infra:down`              | Stop the Docker stack (data is kept)                                                     |
