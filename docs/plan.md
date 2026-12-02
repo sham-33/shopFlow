@@ -822,7 +822,7 @@ Goal: heavy work off the main thread, and tests that prove the system is correct
 - [x] Piscina pool for invoice PDFs and the invoice download API
 - [x] Benchmark import time and API latency with and without workers; record the real numbers
 - [x] Testcontainers integration tests: API, repository, outbox, idempotency, DLT
-- [ ] The no-overselling concurrency test
+- [x] The no-overselling concurrency test
 - [ ] Automated end-to-end Saga test suite
 - [ ] Coverage gate at 80% in Jest config
 

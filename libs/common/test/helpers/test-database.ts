@@ -21,10 +21,12 @@ export interface TestDatabase {
  *
  * @param config the service's own database config, for its entities.
  * @param migrationsDir the service's src/migrations folder.
+ * @param options.poolSize connections to keep, when a test holds more at once than the service would.
  */
 export async function startTestDatabase(
   config: DataSourceOptions,
   migrationsDir: string,
+  { poolSize }: { poolSize?: number } = {},
 ): Promise<TestDatabase> {
   if (config.type !== 'postgres') {
     throw new Error(`Integration tests run on Postgres, not ${config.type}`);
@@ -37,6 +39,7 @@ export async function startTestDatabase(
     username: container.getUsername(),
     password: container.getPassword(),
     database: container.getDatabase(),
+    poolSize: poolSize ?? config.poolSize,
     migrations: await loadMigrations(migrationsDir),
     logging: ['error'],
   });

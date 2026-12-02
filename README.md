@@ -169,6 +169,7 @@ In AKHQ (http://localhost:8080), open the `orders.events`, `inventory.events` an
 `npm run test:int` needs only Docker: each test file starts its own Postgres (with the service's real migrations) and, where it needs one, its own Kafka (the `apache/kafka` image of docker-compose, with every ShopFlow topic). The whole suite takes about 25 seconds.
 
 - **Whole services:** the order and inventory services start as `main.ts` starts them, consumers and outbox relay included, and are called over HTTP. They cover the API answers (201, 400 with the fields at fault, 404, 409), `OrderCreated` reaching Kafka through the outbox with its key, envelope and correlation ID, the replies coming back, an `OrderCreated` delivered twice reserving stock once, and a broken message going to the dead-letter topic while the one behind it is still handled.
+- **No overselling:** 20 orders for the same product reach the stock row at the same moment; with 10 units, exactly 10 are reserved and the other 10 are refused. With 10 shirts and 5 mugs, exactly 5 orders for both succeed, and the ones that fail hold nothing, not even the shirt they could have had.
 - **Outbox relay:** one run sends the waiting events and marks them published; an event the broker refuses as too large is parked and the others still go, in order.
 - **Repositories:** pagination, filters and search, unique constraints, the order's version check, and counters changed by many requests at once.
 
