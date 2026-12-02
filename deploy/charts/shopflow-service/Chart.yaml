@@ -1,0 +1,5 @@
+apiVersion: v2
+name: shopflow-service
+description: One ShopFlow service (order, inventory or payment) with its migration Job
+type: application
+version: 0.1.0

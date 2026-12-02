@@ -1,0 +1,31 @@
+# The order service: the shared chart with this service's values. CI updates
+# image.tag in deploy/environments/local/order-service.yaml, and Argo CD rolls
+# the new image out; reverting that commit rolls it back.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: order-service
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io/foreground
+spec:
+  project: default
+  sources:
+    - repoURL: https://github.com/sham-33/shopFlow.git
+      targetRevision: main
+      path: deploy/charts/shopflow-service
+      helm:
+        valueFiles:
+          - $values/deploy/environments/local/order-service.yaml
+    - repoURL: https://github.com/sham-33/shopFlow.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: shopflow
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

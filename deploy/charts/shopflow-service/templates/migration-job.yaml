@@ -1,0 +1,47 @@
+{{- if .Values.migrations.enabled }}
+# Applies the service's pending migrations before its pods change, on every
+# install and upgrade (ArgoCD runs Helm's pre-install and pre-upgrade hooks as
+# PreSync hooks). It reads its settings directly, not from the ConfigMap,
+# which does not exist yet on the first install.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "shopflow-service.name" . }}-migrate
+  labels:
+    {{- include "shopflow-service.commonLabels" . | nindent 4 }}
+    app.kubernetes.io/component: migration
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    # Kept after it ends, so its log can be read; the next run replaces it.
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: {{ .Values.migrations.backoffLimit }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "shopflow-service.name" . }}
+        app.kubernetes.io/component: migration
+    spec:
+      restartPolicy: Never
+      securityContext:
+        {{- include "shopflow-service.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "shopflow-service.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ['node', 'dist/migrate.js']
+          env:
+            {{- range $key, $value := .Values.config }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- include "shopflow-service.databaseEnv" . | nindent 12 }}
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            {{- include "shopflow-service.containerSecurityContext" . | nindent 12 }}
+{{- end }}

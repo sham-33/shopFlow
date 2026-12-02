@@ -1,0 +1,22 @@
+# The inventory service in the local kind cluster, deployed by ArgoCD. CI sets
+# image.tag to the commit it built on main (.github/workflows/ci.yml); until
+# then `local` is the image deploy/kind/bootstrap.sh loads into the cluster.
+name: inventory-service
+image:
+  repository: ghcr.io/sham-33/shopflow-inventory-service
+  tag: local
+config:
+  TYPEORM_HOST: postgres.shopflow
+  TYPEORM_PORT: '5432'
+  TYPEORM_DATABASE: inventory_db
+  KAFKA_BROKERS: shopflow-kafka-bootstrap.kafka:9092
+  LOG_LEVEL: info
+  # A demo cluster: Swagger stays on at /docs.
+  SWAGGER_ENABLED: 'true'
+# The CSV import parses 50,000 rows on worker threads.
+resources:
+  requests:
+    cpu: 50m
+    memory: 256Mi
+  limits:
+    memory: 512Mi

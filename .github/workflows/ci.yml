@@ -1,0 +1,122 @@
+# CI and delivery (docs/plan.md, section 10.5).
+#
+# Every pull request and push to main: format, lint, types, unit tests with the
+# coverage gate, build, then the integration and end-to-end tests (Docker is
+# available on the runners, so Testcontainers works).
+#
+# A push to main then builds the three images for amd64 and arm64, pushes them
+# to GitHub Container Registry tagged with the commit SHA, and commits the new
+# tags to deploy/environments/local. Argo CD sees that commit and rolls the
+# images out; reverting it rolls them back.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # A newer push to a pull request replaces the run; runs on main all finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Lint, types, unit tests and build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      # Fails below 80% lines and statements, 70% branches or 75% functions.
+      - run: npm run test:cov
+      - run: npm run build
+
+  integration:
+    name: Integration and end-to-end tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run test:int
+      - run: npm run test:e2e
+      - name: Keep the services' logs of a failed end-to-end run
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: e2e-logs
+          path: var/e2e/
+          if-no-files-found: ignore
+
+  images:
+    name: Image ${{ matrix.service }}
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [checks, integration]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        service: [order-service, inventory-service, payment-service]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      # arm64 for clusters on Apple silicon, such as the local kind cluster.
+      - uses: docker/setup-qemu-action@v4.4.0
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          build-args: SERVICE=${{ matrix.service }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/shopflow-${{ matrix.service }}:${{ github.sha }}
+          # Links the package to this repository.
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  deploy:
+    name: Deploy to the local environment (GitOps)
+    needs: images
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    # One tag update at a time, in the order the pushes came.
+    concurrency:
+      group: deploy-local
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Point the local environment at this commit's images
+        run: |
+          for service in order-service inventory-service payment-service; do
+            yq -i '.image.tag = "${{ github.sha }}"' "deploy/environments/local/${service}.yaml"
+          done
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -am "chore(deploy): run ${GITHUB_SHA::7} in the local environment"
+          # main may have moved on while the images were built.
+          for attempt in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep $((attempt * 5))
+          done
+          exit 1

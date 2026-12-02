@@ -1,0 +1,15 @@
+# The order service in the local kind cluster, deployed by ArgoCD. CI sets
+# image.tag to the commit it built on main (.github/workflows/ci.yml); until
+# then `local` is the image deploy/kind/bootstrap.sh loads into the cluster.
+name: order-service
+image:
+  repository: ghcr.io/sham-33/shopflow-order-service
+  tag: local
+config:
+  TYPEORM_HOST: postgres.shopflow
+  TYPEORM_PORT: '5432'
+  TYPEORM_DATABASE: orders_db
+  KAFKA_BROKERS: shopflow-kafka-bootstrap.kafka:9092
+  LOG_LEVEL: info
+  # A demo cluster: Swagger stays on at /docs.
+  SWAGGER_ENABLED: 'true'

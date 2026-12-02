@@ -1,0 +1,108 @@
+# Every ShopFlow topic (docs/plan.md, section 4.1), as docker/kafka/create-topics.sh
+# creates them for docker-compose. The topic operator creates and updates them;
+# a unit test checks that both lists match the contracts.
+---
+# Keyed by order ID.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: orders.events
+  labels:
+    strimzi.io/cluster: shopflow
+spec:
+  partitions: 3
+  replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: inventory.events
+  labels:
+    strimzi.io/cluster: shopflow
+spec:
+  partitions: 3
+  replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: payments.events
+  labels:
+    strimzi.io/cluster: shopflow
+spec:
+  partitions: 3
+  replicas: 1
+---
+# Compacted: Kafka keeps the latest event per product, so a new
+# consumer rebuilds its product copy by reading the whole topic.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: products.events
+  labels:
+    strimzi.io/cluster: shopflow
+spec:
+  partitions: 3
+  replicas: 1
+  config:
+    cleanup.policy: compact
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: order-service.retry
+  labels:
+    strimzi.io/cluster: shopflow
+spec:
+  partitions: 3
+  replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: order-service.dlt
+  labels:
+    strimzi.io/cluster: shopflow
+spec:
+  partitions: 1
+  replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: inventory-service.retry
+  labels:
+    strimzi.io/cluster: shopflow
+spec:
+  partitions: 3
+  replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: inventory-service.dlt
+  labels:
+    strimzi.io/cluster: shopflow
+spec:
+  partitions: 1
+  replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: payment-service.retry
+  labels:
+    strimzi.io/cluster: shopflow
+spec:
+  partitions: 3
+  replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: payment-service.dlt
+  labels:
+    strimzi.io/cluster: shopflow
+spec:
+  partitions: 1
+  replicas: 1

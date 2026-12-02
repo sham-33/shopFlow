@@ -1,0 +1,23 @@
+# The app of apps: Argo CD deploys every Application in deploy/argocd/apps
+# from the main branch, and they deploy the rest. deploy/kind/bootstrap.sh
+# applies this one file; nothing else is ever applied by hand.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: shopflow
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io/foreground
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/sham-33/shopFlow.git
+    targetRevision: main
+    path: deploy/argocd/apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

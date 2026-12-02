@@ -1,6 +1,106 @@
 # ShopFlow
 
-An event-driven e-commerce backend: three NestJS services (Order, Inventory, Payment) that talk to each other only through Apache Kafka. The full design and build plan is in [docs/plan.md](docs/plan.md).
+An event-driven e-commerce backend: three NestJS services (Order, Inventory, Payment) that talk to each other only through Apache Kafka, and complete each order with a choreographed Saga. The full design and build plan is in [docs/plan.md](docs/plan.md).
+
+- **No lost events:** each service writes its events to an outbox table in the same transaction as its change; a relay sends them to Kafka with an idempotent producer.
+- **No double processing:** every handler records the event in `processed_events` in its own transaction, so a redelivered event changes nothing.
+- **No overselling:** stock is reserved with one conditional `UPDATE` per item, in a savepoint, with rows locked in a fixed order. A test fires 20 orders at the last 10 units at the same moment and sells exactly 10.
+- **Failures handled:** retry topics with backoff, a dead-letter topic per service, a replay command, and a guard against late events for cancelled orders.
+- **Heavy work off the event loop:** CSV import and invoice PDFs run on worker-thread pools (Piscina), with the measured effect on API latency below.
+- **Tested at every level:** 1,200 unit tests (99% line coverage, gated), integration tests on real Postgres and Kafka (Testcontainers), and the five Saga scenarios end to end against the built services.
+- **Shipped with GitOps:** one multi-stage Dockerfile, GitHub Actions building amd64 and arm64 images, Helm charts with probes and migration Jobs, and Argo CD deploying to a kind cluster running Strimzi Kafka.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    client([Client]) -->|REST| order[Order Service]
+    client -->|REST| inventory[Inventory Service]
+    client -->|REST| payment[Payment Service]
+
+    order --- orders_db[(orders_db)]
+    inventory --- inventory_db[(inventory_db)]
+    payment --- payment_db[(payment_db)]
+
+    subgraph kafka[Kafka]
+        orders_t[[orders.events]]
+        inventory_t[[inventory.events]]
+        payments_t[[payments.events]]
+        products_t[[products.events]]
+    end
+
+    order -->|outbox| orders_t
+    inventory -->|outbox| inventory_t
+    inventory -->|outbox| products_t
+    payment -->|outbox| payments_t
+
+    orders_t --> inventory
+    orders_t --> payment
+    inventory_t --> order
+    payments_t --> order
+    products_t --> order
+```
+
+Each service owns its database and never calls another service: everything between them is an event. Each also has a `<service>.retry` and a `<service>.dlt` topic for messages it could not handle.
+
+## The order Saga
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Customer
+    participant O as Order Service
+    participant I as Inventory Service
+    participant P as Payment Service
+
+    Customer->>O: POST /api/v1/orders
+    O-->>Customer: 201 PENDING
+    O->>I: OrderCreated
+    I->>I: reserve every item, or none
+    I->>O: StockReserved
+    O->>O: AWAITING_PAYMENT
+    O->>P: OrderPaymentRequested
+    P->>P: charge by WALLET, CARD or UPI
+    P->>O: PaymentCompleted
+    O->>O: CONFIRMED
+    O->>I: OrderConfirmed
+    I->>I: reserved stock is sold
+```
+
+When a step fails, the services undo what came before:
+
+| What happens                       | Order ends as                    | Undone by                                                                 |
+| ---------------------------------- | -------------------------------- | ------------------------------------------------------------------------- |
+| Not enough stock                   | `FAILED`                         | Nothing to undo: no item was reserved                                     |
+| Payment declined                   | `CANCELLED` (`PAYMENT_FAILED`)   | `OrderCancelled`: inventory releases the reserved stock (`StockReleased`) |
+| Customer cancels before paying     | `CANCELLED` (`CUSTOMER_REQUEST`) | `OrderCancelled`: stock released, and payment never charges the order     |
+| Customer cancels a confirmed order | `CANCELLED`, then `REFUNDED`     | `OrderCancelled`: sold stock returns, payment refunds (`PaymentRefunded`) |
+
+## Event catalog
+
+Every event has the same envelope (`eventId`, `eventType`, `eventVersion`, `occurredAt`, `aggregateId`, `correlationId`, `causationId`, `producer`, `payload`) and is defined once, in [libs/contracts](libs/contracts/src/event-definitions.ts). Events of one order share its ID as their Kafka key, so they stay in order.
+
+| Event                    | Topic              | Producer  | Consumers          | Means                                                   |
+| ------------------------ | ------------------ | --------- | ------------------ | ------------------------------------------------------- |
+| `OrderCreated`           | `orders.events`    | Order     | Inventory          | A new order: reserve its items                          |
+| `OrderPaymentRequested`  | `orders.events`    | Order     | Payment            | Stock is held: charge the order (lines for the invoice) |
+| `OrderConfirmed`         | `orders.events`    | Order     | Inventory          | Paid: the reserved stock is sold                        |
+| `OrderCancelled`         | `orders.events`    | Order     | Inventory, Payment | Undo: release or return the stock, refund if charged    |
+| `StockReserved`          | `inventory.events` | Inventory | Order              | Every item is reserved                                  |
+| `StockReservationFailed` | `inventory.events` | Inventory | Order              | Not enough stock; lists what is short                   |
+| `StockReleased`          | `inventory.events` | Inventory | none               | Stock went back to available, for the record            |
+| `PaymentCompleted`       | `payments.events`  | Payment   | Order              | The order is paid                                       |
+| `PaymentFailed`          | `payments.events`  | Payment   | Order              | The charge was declined, with the reason                |
+| `PaymentRefunded`        | `payments.events`  | Payment   | Order              | A cancelled paid order got its money back               |
+| `ProductUpdated`         | `products.events`  | Inventory | Order              | A product's full state; the topic is compacted          |
+
+## Running it
+
+| How                                   | Command                                      | Use it for                                                         |
+| ------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------ |
+| Services on the host, infra in Docker | `npm run infra:up`, then `npm run start:dev` | Development, with watch mode ([Getting started](#getting-started)) |
+| Everything in Docker Compose          | `npm run stack:up`                           | Trying the built images ([Docker images](#docker-images))          |
+| Kubernetes, deployed by Argo CD       | `npm run cluster:up`                         | The GitOps deployment ([Kubernetes](#kubernetes-and-argo-cd))      |
 
 ## Requirements
 
@@ -146,7 +246,7 @@ There is no real payment provider. Each method is a fake gateway with fixed rule
 
 `UPI_FAILURE_RATE` defaults to `0.1` outside production; set it to `0` or `1` to make UPI always pass or always fail.
 
-Every charged payment gets a PDF invoice: the order, its lines, the discount and the total. A worker thread draws it a moment after the payment and writes it to `INVOICE_DIR` (`var/invoices` under the working folder outside production; production must set it). `hasInvoice` on a payment turns true once it can be downloaded; until then the download answers 404 `INVOICE_NOT_FOUND` with reason `NOT_GENERATED_YET`, and a failed payment has none (`NOT_PAID`). An invoice that was not written, because the service stopped first, is drawn when the service starts again.
+Every charged payment gets a PDF invoice: the order, its lines, the discount and the total. A worker thread draws it a moment after the payment and writes it to `INVOICE_DIR` (`var/invoices` under the working folder outside production; production must set it). `hasInvoice` on a payment turns true once it can be downloaded; until then the download answers 404 `INVOICE_NOT_FOUND` with reason `NOT_GENERATED_YET`, and a failed payment has none (`NOT_PAID`). An invoice that was not written, because the service stopped first, is drawn when the service starts again. In Kubernetes each pod has its own folder; a pod asked for an invoice another pod drew draws it again for that download, which takes milliseconds.
 
 ```bash
 curl -X POST localhost:3003/api/v1/wallets/11111111-1111-4111-8111-111111111111/top-up \
@@ -227,6 +327,63 @@ What the numbers say:
 
 To run it yourself: start the infrastructure and the inventory service (`CSV_IMPORT_PARSER=main-thread` for the comparison), then `npm run bench:import -- --rows 50000 --label workers`. It creates products named `BENCH-…`.
 
+## Docker images
+
+One multi-stage [Dockerfile](Dockerfile) builds every service: `docker build --build-arg SERVICE=order-service .`. The build stage compiles the TypeScript on the builder's own platform; the final stage is `node:24-alpine` with the production dependencies and the service's bundle (`dist/main.js`, `dist/migrate.js` and any worker files), running as the `node` user with a `HEALTHCHECK` on `/health/live`. Images listen on port 3000.
+
+`npm run stack:up` builds the three images and runs them in Docker Compose next to the infrastructure, each after a one-shot container that runs its migrations (`node dist/migrate.js`), on the same host ports as `npm run start:dev`. `npm run stack:down` stops everything.
+
+## Kubernetes and Argo CD
+
+A local cluster that is deployed only from Git ([docs/plan.md, section 10](docs/plan.md#10-devops-docker-kubernetes-github-actions-argocd-akhq)):
+
+| Part       | What runs                                                                    | Defined in                                                                        |
+| ---------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Cluster    | kind: one control plane, two workers                                         | [deploy/kind/cluster.yaml](deploy/kind/cluster.yaml)                              |
+| Kafka      | Strimzi operator; one KRaft node; every topic as a `KafkaTopic`              | [deploy/infra/kafka](deploy/infra/kafka)                                          |
+| Postgres   | `postgres:16`, a database per service                                        | [deploy/infra/postgres](deploy/infra/postgres)                                    |
+| AKHQ       | The Kafka UI, pointed at the Strimzi Kafka                                   | [deploy/infra/akhq](deploy/infra/akhq/values.yaml)                                |
+| Services   | Two pods each, spread over the nodes; probes, limits, a disruption budget    | [deploy/charts/shopflow-service](deploy/charts/shopflow-service)                  |
+| Migrations | A Job per service before every rollout (a PreSync hook)                      | [migration-job.yaml](deploy/charts/shopflow-service/templates/migration-job.yaml) |
+| Argo CD    | An app of apps; every Application syncs automatically, self-heals and prunes | [deploy/argocd](deploy/argocd)                                                    |
+
+```bash
+npm run images:build   # optional: images tagged `local`, so the cluster runs before CI has pushed any
+npm run cluster:up     # kind cluster, Argo CD, and the root Application (deploy/kind/bootstrap.sh)
+kubectl --context kind-shopflow -n argocd get applications
+```
+
+Argo CD then deploys, in sync waves, the Strimzi operator, Kafka and Postgres, AKHQ, and the three services. Every command names the `kind-shopflow` context, so no other cluster in your kubeconfig is touched. The cluster needs about 4.5 GB of Docker's memory; `npm run cluster:down` deletes it.
+
+| Open      | Port-forward                                                                         | Then                                |
+| --------- | ------------------------------------------------------------------------------------ | ----------------------------------- |
+| Argo CD   | `kubectl --context kind-shopflow -n argocd port-forward svc/argocd-server 8443:80`   | http://localhost:8443, user `admin` |
+| AKHQ      | `kubectl --context kind-shopflow -n kafka port-forward svc/akhq 8081:80`             | http://localhost:8081               |
+| A service | `kubectl --context kind-shopflow -n shopflow port-forward svc/order-service 4001:80` | http://localhost:4001/docs          |
+
+The Argo CD password: `kubectl --context kind-shopflow -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d`.
+
+### From a merge to a running pod
+
+1. A pull request runs [CI](.github/workflows/ci.yml): format, lint, types, unit tests with the coverage gate, build, integration and end-to-end tests.
+2. On `main`, CI also builds the three images for amd64 and arm64, pushes them to GitHub Container Registry tagged with the commit SHA, and commits the new tags to [deploy/environments/local](deploy/environments/local).
+3. Argo CD sees that commit within a minute: each service's migration Job runs, then the pods roll over one at a time (a new pod must be ready before an old one stops).
+4. **Rollback:** `git revert` the tag commit and push. Argo CD rolls the old images back the same way.
+
+### Watching a rebalance
+
+Each service's two pods share its Kafka consumer group, so each pod reads some of the partitions. Delete one and watch the group in AKHQ (Consumer Groups, `inventory-service`) or on the command line:
+
+```bash
+POD=$(kubectl --context kind-shopflow -n shopflow get pods -o name \
+  -l app.kubernetes.io/name=inventory-service,app.kubernetes.io/component=server | head -1)
+kubectl --context kind-shopflow -n shopflow delete "$POD" --wait=false
+kubectl --context kind-shopflow -n kafka exec shopflow-dual-role-0 -- \
+  /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group inventory-service --members --verbose
+```
+
+The pod leaves the group cleanly on SIGTERM, the replacement joins, and Kafka moves the partitions within seconds: for example `orders.events:1` on one pod and `0,2` on the other become `0,2` and `1` on the new pair, without waiting for a session timeout.
+
 ## Database migrations
 
 The schema changes only through TypeORM migrations; `synchronize` is off. Each service's migrations live in `apps/<service>/src/migrations/`.
@@ -265,6 +422,11 @@ Services connect with `TYPEORM_HOST`, `TYPEORM_PORT`, `TYPEORM_USERNAME`, `TYPEO
 | `npm run bench:import`            | Benchmark the CSV import and API latency against the running inventory service    |
 | `npm run dlt:replay -- <service>` | List a service's dead letters; add `--event-id <id>` or `--all` to retry them     |
 | `npm run infra:down`              | Stop the Docker stack (data is kept)                                              |
+| `npm run stack:up`                | Build the images and run them in Docker Compose with the infrastructure           |
+| `npm run stack:down`              | Stop the Compose stack, services included (data is kept)                          |
+| `npm run images:build`            | Build the three images, tagged `ghcr.io/sham-33/shopflow-<service>:local`         |
+| `npm run cluster:up`              | Create the kind cluster, install Argo CD and the root Application                 |
+| `npm run cluster:down`            | Delete the kind cluster                                                           |
 
 The pre-commit hook runs ESLint and Prettier on staged files, then `typecheck`.
 
@@ -283,8 +445,24 @@ apps/<service>/
 │   ├── entities/      TypeORM tables
 │   ├── dto/           request and response shapes
 │   ├── modules/       database.module.ts and one module per feature
-│   └── migrations/
+│   ├── migrations/
+│   └── migrate.ts     entry point of the migration Job (dist/migrate.js)
 └── test/              same folders as src/, e.g. test/services/products.service.spec.ts
+```
+
+Around the apps:
+
+```
+Dockerfile             one multi-stage image build for every service (--build-arg SERVICE=...)
+docker-compose.yml     the local infrastructure; the services too with --profile apps
+e2e/                   the Saga scenarios against the three built services
+deploy/
+├── kind/              the cluster and its bootstrap script
+├── infra/             Kafka (Strimzi), Postgres and AKHQ for the cluster
+├── charts/            the Helm chart every service is deployed with
+├── environments/      each service's values per environment; CI sets the image tags
+└── argocd/            Argo CD's values, the root Application and one Application per component
+.github/workflows/     CI, image builds and the GitOps tag update
 ```
 
 Code shared by every service lives in `libs/common` (imported as `@app/common`), with its tests in `libs/common/test/`. The events the services exchange are defined once in `libs/contracts` (imported as `@app/contracts`): topic names, the event envelope, a payload class with validation rules for each event, and `createEvent()` and `parseEvent()` to write and read them. How services send and handle events (outbox, relay, idempotent consumer, dispatcher) lives in `libs/messaging` (`@app/messaging`).

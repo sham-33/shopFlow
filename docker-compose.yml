@@ -1,8 +1,10 @@
 # Local infrastructure for ShopFlow: Postgres, a single-node Kafka (KRaft),
-# a one-shot topic creator and the AKHQ web UI.
+# a one-shot topic creator and the AKHQ web UI. The three services join them
+# under the `apps` profile, built from the Dockerfile.
 #
-#   docker compose up -d      start everything (topics are created once Kafka is healthy)
-#   docker compose down       stop (add -v to also wipe Postgres and Kafka data)
+#   docker compose up -d                        infrastructure only (npm run infra:up)
+#   docker compose --profile apps up -d --build  infrastructure and the services (npm run stack:up)
+#   docker compose --profile apps down           stop (add -v to also wipe Postgres and Kafka data)
 #
 # Host ports can be changed in .env (see .env.example).
 
@@ -100,6 +102,113 @@ services:
               properties:
                 bootstrap.servers: "kafka:19092"
 
+  # The three services, each after a one-shot container that applies its
+  # migrations, as the migration Job does in Kubernetes. Host ports are the
+  # ones `npm run start:dev` uses, so stop those first.
+  order-migrate:
+    profiles: [apps]
+    image: ghcr.io/sham-33/shopflow-order-service:local
+    build: &order-build
+      context: .
+      args: { SERVICE: order-service }
+    command: ['node', 'dist/migrate.js']
+    environment: &order-env
+      TYPEORM_HOST: postgres
+      TYPEORM_PORT: '5432'
+      TYPEORM_USERNAME: ${POSTGRES_USER:-shopflow}
+      TYPEORM_PASSWORD: ${POSTGRES_PASSWORD:-shopflow}
+      TYPEORM_DATABASE: orders_db
+      KAFKA_BROKERS: kafka:19092
+      SWAGGER_ENABLED: 'true'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+
+  order-service:
+    profiles: [apps]
+    image: ghcr.io/sham-33/shopflow-order-service:local
+    build: *order-build
+    environment: *order-env
+    ports:
+      - '${ORDER_PORT:-3001}:3000'
+    depends_on:
+      order-migrate:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+
+  inventory-migrate:
+    profiles: [apps]
+    image: ghcr.io/sham-33/shopflow-inventory-service:local
+    build: &inventory-build
+      context: .
+      args: { SERVICE: inventory-service }
+    command: ['node', 'dist/migrate.js']
+    environment: &inventory-env
+      TYPEORM_HOST: postgres
+      TYPEORM_PORT: '5432'
+      TYPEORM_USERNAME: ${POSTGRES_USER:-shopflow}
+      TYPEORM_PASSWORD: ${POSTGRES_PASSWORD:-shopflow}
+      TYPEORM_DATABASE: inventory_db
+      KAFKA_BROKERS: kafka:19092
+      SWAGGER_ENABLED: 'true'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+
+  inventory-service:
+    profiles: [apps]
+    image: ghcr.io/sham-33/shopflow-inventory-service:local
+    build: *inventory-build
+    environment: *inventory-env
+    ports:
+      - '${INVENTORY_PORT:-3002}:3000'
+    depends_on:
+      inventory-migrate:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+
+  payment-migrate:
+    profiles: [apps]
+    image: ghcr.io/sham-33/shopflow-payment-service:local
+    build: &payment-build
+      context: .
+      args: { SERVICE: payment-service }
+    command: ['node', 'dist/migrate.js']
+    environment: &payment-env
+      TYPEORM_HOST: postgres
+      TYPEORM_PORT: '5432'
+      TYPEORM_USERNAME: ${POSTGRES_USER:-shopflow}
+      TYPEORM_PASSWORD: ${POSTGRES_PASSWORD:-shopflow}
+      TYPEORM_DATABASE: payment_db
+      KAFKA_BROKERS: kafka:19092
+      SWAGGER_ENABLED: 'true'
+      INVOICE_DIR: /app/var/invoices
+      UPI_FAILURE_RATE: '0.1'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+
+  payment-service:
+    profiles: [apps]
+    image: ghcr.io/sham-33/shopflow-payment-service:local
+    build: *payment-build
+    environment: *payment-env
+    ports:
+      - '${PAYMENT_PORT:-3003}:3000'
+    volumes:
+      - invoices:/app/var
+    depends_on:
+      payment-migrate:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+
 volumes:
   postgres-data:
   kafka-data:
+  invoices:

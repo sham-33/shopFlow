@@ -90,22 +90,25 @@ export class InvoiceService implements OnApplicationBootstrap {
     if (!PAID.includes(payment.status)) {
       throw new InvoiceNotFoundException(paymentId, InvoiceUnavailableReason.NOT_PAID);
     }
-    if (!payment.invoicePath) {
+    const { invoicePath } = payment;
+    if (!invoicePath) {
       throw new InvoiceNotFoundException(paymentId, InvoiceUnavailableReason.NOT_GENERATED_YET);
     }
+    const fileName = `invoice-${payment.orderId}.pdf`;
     try {
-      return {
-        fileName: `invoice-${payment.orderId}.pdf`,
-        content: await readFile(join(this.dir, payment.invoicePath)),
-      };
+      return { fileName, content: await readFile(join(this.dir, invoicePath)) };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         throw error;
       }
-      // The folder lost the file (a new volume): draw it again.
-      void this.create(payment);
+    }
+    // This folder does not have the file: another pod of the service drew it
+    // into its own folder, or the volume is new. Drawing takes milliseconds,
+    // so draw it here and give it.
+    if (!(await this.create(payment))) {
       throw new InvoiceNotFoundException(paymentId, InvoiceUnavailableReason.NOT_GENERATED_YET);
     }
+    return { fileName, content: await readFile(join(this.dir, invoicePath)) };
   }
 
   private async draw(payment: Payment): Promise<boolean> {

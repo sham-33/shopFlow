@@ -58,7 +58,13 @@
       "entryFile": "main",
       "sourceRoot": "apps/order-service/src",
       "compilerOptions": {
-        "tsConfigPath": "apps/order-service/tsconfig.app.json"
+        "tsConfigPath": "apps/order-service/tsconfig.app.json",
+        "builder": {
+          "type": "rspack",
+          "options": {
+            "configPath": "apps/order-service/rspack.config.mjs"
+          }
+        }
       }
     },
     "payment-service": {

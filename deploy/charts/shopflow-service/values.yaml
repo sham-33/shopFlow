@@ -1,0 +1,49 @@
+# Defaults for one ShopFlow service. Each service's own values are in
+# deploy/environments/<environment>/<service>.yaml.
+
+# The service: also the name of its Deployment, Service, ConfigMap and Job.
+name: ''
+
+image:
+  repository: ''
+  # The commit that built the image; CI updates it.
+  tag: ''
+  pullPolicy: IfNotPresent
+
+replicaCount: 2
+
+# Plain settings, given to the service as environment variables through a
+# ConfigMap: TYPEORM_HOST, KAFKA_BROKERS and so on.
+config: {}
+
+# The database user and password, from a Secret this chart does not own.
+database:
+  secretName: postgres-credentials
+  usernameKey: username
+  passwordKey: password
+
+migrations:
+  # A Job that runs `node dist/migrate.js` before every install and upgrade.
+  enabled: true
+  # Tries while Postgres is still starting, with Kubernetes' growing back-off.
+  backoffLimit: 10
+
+# A writable folder at /app/var (the payment service's invoices). An emptyDir:
+# each pod draws a missing invoice again when it is asked for.
+dataVolume:
+  enabled: false
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 192Mi
+  limits:
+    memory: 384Mi
+
+# A rolling update or a drained node leaves at least this many pods running.
+podDisruptionBudget:
+  minAvailable: 1
+
+# Kubernetes sends SIGTERM, then waits this long: the service closes its Kafka
+# consumers (leaving the group, so the other pods take over) and connections.
+terminationGracePeriodSeconds: 30

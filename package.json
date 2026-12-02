@@ -36,6 +36,11 @@
     "migration:revert:payment": "npm run typeorm -- migration:revert -d apps/payment-service/src/config/data-source.ts",
     "infra:up": "docker compose up -d",
     "infra:down": "docker compose down",
+    "stack:up": "docker compose --profile apps up -d --build",
+    "stack:down": "docker compose --profile apps down",
+    "images:build": "for s in order-service inventory-service payment-service; do docker build --build-arg SERVICE=$s -t ghcr.io/sham-33/shopflow-$s:local . || exit 1; done",
+    "cluster:up": "bash deploy/kind/bootstrap.sh",
+    "cluster:down": "kind delete cluster --name shopflow",
     "prepare": "husky"
   },
   "lint-staged": {

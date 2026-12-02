@@ -102,7 +102,9 @@ describe('InvoiceService', () => {
 
   describe('catchUp', () => {
     const payment = (n: number) =>
-      aPayment({ id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}` });
+      aPayment({
+        id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+      });
 
     it('draws the invoices that paid payments are missing, and says how many', async () => {
       payments.findPaidWithoutInvoice.mockResolvedValueOnce([payment(1), payment(2)]);
@@ -154,7 +156,10 @@ describe('InvoiceService', () => {
     it('still gives the invoice of a payment refunded later', async () => {
       await service.create(aPayment());
       payments.findById.mockResolvedValue(
-        aPayment({ status: PaymentStatus.REFUNDED, invoicePath: `${PAYMENT_ID}.pdf` }),
+        aPayment({
+          status: PaymentStatus.REFUNDED,
+          invoicePath: `${PAYMENT_ID}.pdf`,
+        }),
       );
 
       await expect(service.read(PAYMENT_ID)).resolves.toMatchObject({
@@ -185,16 +190,29 @@ describe('InvoiceService', () => {
       const read = service.read(PAYMENT_ID);
 
       await expect(read).rejects.toBeInstanceOf(InvoiceNotFoundException);
-      await expect(read).rejects.toMatchObject({ details: { paymentId: PAYMENT_ID, reason } });
+      await expect(read).rejects.toMatchObject({
+        details: { paymentId: PAYMENT_ID, reason },
+      });
     });
 
-    it('draws the invoice again when its file has gone, and says it is not ready yet', async () => {
+    // Each pod of the service has its own folder: another pod may have drawn it.
+    it('draws the invoice again when this folder does not have its file, and gives it', async () => {
       payments.findById.mockResolvedValue(aPayment({ invoicePath: `${PAYMENT_ID}.pdf` }));
 
-      await expect(service.read(PAYMENT_ID)).rejects.toMatchObject({
-        details: { reason: 'NOT_GENERATED_YET' },
+      expect(await service.read(PAYMENT_ID)).toEqual({
+        fileName: `invoice-${ORDER_ID}.pdf`,
+        content: Buffer.from('%PDF-fake'),
       });
-      await vi.waitFor(() => expect(runTask).toHaveBeenCalledOnce());
+      expect(runTask).toHaveBeenCalledOnce();
+    });
+
+    it('says the invoice is not ready yet when drawing it again fails', async () => {
+      payments.findById.mockResolvedValue(aPayment({ invoicePath: `${PAYMENT_ID}.pdf` }));
+      runTask.mockRejectedValueOnce(new Error('pdf failed'));
+
+      await expect(service.read(PAYMENT_ID)).rejects.toMatchObject({
+        details: { paymentId: PAYMENT_ID, reason: 'NOT_GENERATED_YET' },
+      });
     });
   });
 });

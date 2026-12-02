@@ -14,6 +14,8 @@ npm run migration:run:inventory    # apply migrations
 npm run start:dev                  # inventory-service; add `-- order-service` for others
 npm run typecheck && npm run lint && npm test
 npm run test:int && npm run test:e2e   # Testcontainers: Docker must run
+npm run stack:up                   # the built images in Docker Compose
+npm run cluster:up                 # kind cluster + Argo CD; always pass --context kind-shopflow to kubectl
 ```
 
 ## Working agreements

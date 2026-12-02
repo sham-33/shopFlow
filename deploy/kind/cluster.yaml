@@ -1,0 +1,12 @@
+# The local Kubernetes cluster (docs/plan.md, section 10.4): one control plane
+# and two workers, so a service's two pods can run on different nodes.
+#
+#   npm run cluster:up     create it and install ArgoCD (deploy/kind/bootstrap.sh)
+#   npm run cluster:down   delete it
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: shopflow
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker

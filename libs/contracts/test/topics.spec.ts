@@ -7,6 +7,19 @@ const CREATE_TOPICS_SCRIPT = readFileSync(
   join(import.meta.dirname, '../../../docker/kafka/create-topics.sh'),
   'utf8',
 ).split('\n');
+const KAFKA_TOPIC_RESOURCES = readFileSync(
+  join(import.meta.dirname, '../../../deploy/infra/kafka/topics.yaml'),
+  'utf8',
+);
+
+/** Every ShopFlow topic: the business topics, and a retry and dead-letter topic per service. */
+const ALL_TOPICS: string[] = [
+  ...Object.values(Topic),
+  ...Object.values(ServiceName).flatMap((service) => [
+    retryTopic(service),
+    deadLetterTopic(service),
+  ]),
+];
 
 describe('topics', () => {
   it('names the business topics as docs/plan.md, section 4.1 does', () => {
@@ -52,6 +65,33 @@ describe('topics', () => {
       expect(CREATE_TOPICS_SCRIPT).toContainEqual(
         expect.stringContaining('create_topic "${service}.dlt"'),
       );
+    });
+  });
+
+  // The same topics in Kubernetes, as the Strimzi KafkaTopic resources Argo CD applies.
+  describe('deploy/infra/kafka/topics.yaml', () => {
+    const resources = KAFKA_TOPIC_RESOURCES.split(/^---$/m)
+      .filter((document) => document.includes('kind: KafkaTopic'))
+      .map((document) => ({
+        name: /^ {2}name: (\S+)$/m.exec(document)?.[1] ?? '',
+        partitions: Number(/^ {2}partitions: (\d+)$/m.exec(document)?.[1]),
+        cleanupPolicy: /^ {4}cleanup\.policy: (\S+)$/m.exec(document)?.[1],
+      }));
+
+    it('has a KafkaTopic for every topic, and no others', () => {
+      expect(resources.map(({ name }) => name).sort()).toEqual([...ALL_TOPICS].sort());
+    });
+
+    it('gives a dead-letter topic one partition and every other topic three, as create-topics.sh does', () => {
+      for (const { name, partitions } of resources) {
+        expect([name, partitions]).toEqual([name, name.endsWith('.dlt') ? 1 : 3]);
+      }
+    });
+
+    it('compacts products.events, and only it', () => {
+      const compacted = resources.filter(({ cleanupPolicy }) => cleanupPolicy === 'compact');
+
+      expect(compacted.map(({ name }) => name)).toEqual([Topic.PRODUCTS]);
     });
   });
 });

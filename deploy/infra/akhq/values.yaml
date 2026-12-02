@@ -1,0 +1,17 @@
+# Values for the AKHQ Helm chart (https://akhq.io), pointed at the Strimzi Kafka.
+# Open it with: kubectl --context kind-shopflow -n kafka port-forward svc/akhq 8081:80
+configuration:
+  akhq:
+    connections:
+      shopflow-kind:
+        properties:
+          bootstrap.servers: shopflow-kafka-bootstrap.kafka:9092
+extraEnv:
+  - name: JAVA_OPTS
+    value: -Xms128m -Xmx256m
+resources:
+  requests:
+    cpu: 50m
+    memory: 384Mi
+  limits:
+    memory: 512Mi

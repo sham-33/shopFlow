@@ -16,6 +16,8 @@ export default defineConfig({
       exclude: [
         // Wiring and declarations, as in the team's jest-unit.json.
         '**/main.ts',
+        // Entry point of each service's migration Job; runMigrationJob is tested.
+        '**/src/migrate.ts',
         '**/index.ts',
         '**/*.module.ts',
         '**/*.entity.ts',

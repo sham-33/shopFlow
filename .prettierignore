@@ -1,2 +1,5 @@
 package-lock.json
 docs/
+
+# Helm templates are Go templates, not YAML.
+deploy/charts/*/templates/

@@ -1,0 +1,11 @@
+# Only what `nest build` needs reaches the build: everything else is left out.
+*
+!package.json
+!package-lock.json
+!nest-cli.json
+!tsconfig.json
+!apps/*/tsconfig.app.json
+!apps/*/rspack.config.mjs
+!apps/*/src/
+!libs/*/tsconfig.lib.json
+!libs/*/src/

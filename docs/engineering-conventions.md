@@ -40,6 +40,7 @@ apps/<service>/
 └── test/                     # same folders as src/, e.g. test/services/products.service.spec.ts
 
 e2e/                          # the Saga scenarios against the three built services (npm run test:e2e)
+deploy/                       # kind cluster, Kafka/Postgres/AKHQ manifests, the service Helm chart, Argo CD
 
 libs/common/                  # imported as @app/common by every service
 ├── src/                      # errors, validation, trimming, logging, correlation IDs, pagination, money, setupApp
@@ -235,6 +236,17 @@ Heavy CPU work (parsing a large CSV, drawing a PDF) runs in a Piscina pool, so t
 - Put the logic in a plain function the worker calls, and unit test that function directly. Test the pool itself with the TypeScript worker: `execArgv: ['--import', 'tsx']` plus `TSX_TSCONFIG_PATH=tsconfig.spec.json` (via `vi.stubEnv`), because the root tsconfig lists no files and tsx would otherwise compile decorators the wrong way.
 - Leave one core for the main thread: `maxThreads` is `availableParallelism() - 1`, but never below the pool's `minThreads`.
 - Work done after a commit (drawing an invoice) never undoes the commit. It runs after the transaction, logs its own failures, and is caught up at the next start.
+
+## Deployment
+
+The services run as containers built from the one [Dockerfile](../Dockerfile), with `NODE_ENV=production`, on Kubernetes deployed by Argo CD from `deploy/` (docs/plan.md, section 10). Git is the only way in: never `kubectl apply` or `helm install` by hand outside `deploy/kind/bootstrap.sh`.
+
+- **A new environment variable:** in production every `readEnv()` variable is required, so add it to each environment's values (`deploy/environments/<environment>/<service>.yaml`, under `config`), to `docker-compose.yml`, and, if it has a default, to `.env.example`.
+- **A new topic:** add it to `deploy/infra/kafka/topics.yaml` as well as `docker/kafka/create-topics.sh`; a test checks both against the contracts.
+- **A new migration** needs nothing else: `src/migrate.ts` bundles every file of `src/migrations/`, and the migration Job runs before each rollout. A migration must keep the running version working (add a column before using it, drop it a release later), because old pods serve while new ones start.
+- **Writable files** go under `/app/var`, the only writable folder: the root filesystem is read-only and the process runs as uid 1000.
+- **Image tags** are commit SHAs, set by CI in `deploy/environments/`. Never edit them by hand except to roll back, and roll back with `git revert`.
+- Every `kubectl` and `helm` command names its context (`--context kind-shopflow`), so it can never reach another cluster.
 
 ## Swagger
 

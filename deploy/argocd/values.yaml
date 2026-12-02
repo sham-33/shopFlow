@@ -1,0 +1,50 @@
+# Values for the Argo CD Helm chart (argo/argo-cd 10.18.1): a small install for
+# the local kind cluster. deploy/kind/bootstrap.sh installs it once; from then
+# on Argo CD deploys everything else from Git.
+dex:
+  # No single sign-on: log in as admin.
+  enabled: false
+notifications:
+  enabled: false
+configs:
+  params:
+    # Reached through kubectl port-forward, so plain HTTP.
+    server.insecure: true
+  cm:
+    # Look at Git every minute (the default is 2-3), so a new image tag from CI
+    # is deployed soon after it is pushed.
+    timeout.reconciliation: 60s
+    timeout.reconciliation.jitter: 10s
+    # Report a child Application's health to the app of apps, so its sync
+    # waves wait: Kafka and Postgres are healthy before the services start.
+    resource.customizations.health.argoproj.io_Application: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = ""
+      if obj.status ~= nil and obj.status.health ~= nil then
+        hs.status = obj.status.health.status
+        if obj.status.health.message ~= nil then
+          hs.message = obj.status.health.message
+        end
+      end
+      return hs
+controller:
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+server:
+  resources:
+    requests: { cpu: 50m, memory: 96Mi }
+    limits: { memory: 256Mi }
+repoServer:
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 384Mi }
+applicationSet:
+  resources:
+    requests: { cpu: 25m, memory: 64Mi }
+    limits: { memory: 128Mi }
+redis:
+  resources:
+    requests: { cpu: 25m, memory: 32Mi }
+    limits: { memory: 128Mi }
