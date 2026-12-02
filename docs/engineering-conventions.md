@@ -39,6 +39,8 @@ apps/<service>/
 │   └── migrations/
 └── test/                     # same folders as src/, e.g. test/services/products.service.spec.ts
 
+e2e/                          # the Saga scenarios against the three built services (npm run test:e2e)
+
 libs/common/                  # imported as @app/common by every service
 ├── src/                      # errors, validation, trimming, logging, correlation IDs, pagination, money, setupApp
 └── test/
@@ -264,6 +266,7 @@ Heavy CPU work (parsing a large CSV, drawing a PDF) runs in a Piscina pool, so t
   - `npm run test:int` runs the integration tests (`*.int-spec.ts`). Each file starts what it needs with Testcontainers, so Docker must run:
     - `startTestDatabase()` from `libs/common/test/helpers/`: a throwaway Postgres with the service's real migrations;
     - `startTestKafka()` from `libs/messaging/test/helpers/`: the `apache/kafka` image of docker-compose, with every ShopFlow topic.
+  - `npm run test:e2e` builds the services and runs the end-to-end Saga scenarios (`e2e/*.e2e-spec.ts`): each built service runs as its own process (`ServiceProcess` in `e2e/helpers/`) on those containers, and the suite uses only the public HTTP APIs.
 - Tests live in `test/`, mirroring `src/`, and import code through relative `../src/...` paths.
 - The bar, taken from the team's code reviews. `npm run test:cov` fails below it:
   - At least 80% lines and statements, 70% branches and 75% functions.

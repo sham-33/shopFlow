@@ -823,8 +823,8 @@ Goal: heavy work off the main thread, and tests that prove the system is correct
 - [x] Benchmark import time and API latency with and without workers; record the real numbers
 - [x] Testcontainers integration tests: API, repository, outbox, idempotency, DLT
 - [x] The no-overselling concurrency test
-- [ ] Automated end-to-end Saga test suite
-- [ ] Coverage gate at 80% in Jest config
+- [x] Automated end-to-end Saga test suite
+- [x] Coverage gate at 80% in Jest config
 
 ### Week 6: Deploy with Kubernetes and ArgoCD
 

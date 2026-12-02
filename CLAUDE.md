@@ -13,6 +13,7 @@ npm run infra:up                   # Postgres, Kafka, topics, AKHQ (Docker)
 npm run migration:run:inventory    # apply migrations
 npm run start:dev                  # inventory-service; add `-- order-service` for others
 npm run typecheck && npm run lint && npm test
+npm run test:int && npm run test:e2e   # Testcontainers: Docker must run
 ```
 
 ## Working agreements

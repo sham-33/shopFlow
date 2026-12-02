@@ -36,7 +36,7 @@ export default defineConfig(
   },
   {
     // `expect(service.method).toHaveBeenCalled()` is fine in tests.
-    files: ['**/*.spec.ts', '**/*.int-spec.ts'],
+    files: ['**/*.spec.ts', '**/*.int-spec.ts', '**/*.e2e-spec.ts'],
     rules: { '@typescript-eslint/unbound-method': 'off' },
   },
   {

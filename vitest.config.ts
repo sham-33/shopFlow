@@ -48,6 +48,17 @@ export default defineConfig({
           testTimeout: 60_000,
         },
       },
+      {
+        extends: true,
+        test: {
+          name: 'e2e',
+          include: ['e2e/**/*.e2e-spec.ts'],
+          // Three built services start as processes; scenario 5 stops one and
+          // starts it again.
+          hookTimeout: 180_000,
+          testTimeout: 120_000,
+        },
+      },
     ],
   },
 });

@@ -175,16 +175,15 @@ In AKHQ (http://localhost:8080), open the `orders.events`, `inventory.events` an
 
 ## Checking the Saga end to end
 
-With all three services running, `npm run e2e:saga` plays the scenarios of [docs/plan.md, section 9.3](docs/plan.md#93-end-to-end-saga-tests) through the public APIs only, and checks the order, stock, payment and wallet each one ends with:
+`npm run test:e2e` builds the three services and plays the scenarios of [docs/plan.md, section 9.3](docs/plan.md#93-end-to-end-saga-tests). Like the integration tests it needs only Docker. It starts a Postgres per service and one Kafka in containers, runs each built service (`dist/apps/<service>/main.js`) as its own process, and talks to them through their public APIs only. It takes about 40 seconds.
 
-1. **Happy path:** the order is CONFIRMED, 2 of 5 units are sold, and the wallet is charged.
+1. **Happy path:** the order is CONFIRMED, 2 of 5 units are sold, the wallet is charged, and the invoice PDF can be downloaded.
 2. **Payment fails** (wallet too low): the order is CANCELLED for `PAYMENT_FAILED` and the stock is back to 5.
 3. **Out of stock** (6 of 5): the order FAILED, the stock is unchanged, and there is no payment.
 4. **Customer cancels after paying:** the order ends REFUNDED, the stock is back and the wallet is restored.
+5. **Payment service down:** the suite stops the payment service with SIGTERM, the order waits in AWAITING_PAYMENT, and once the service is started again the order is CONFIRMED.
 
-For scenario 5, stop the payment service and run `npm run e2e:saga -- --service-down`. The order waits in AWAITING_PAYMENT; start the payment service when the script says so, and the order is CONFIRMED.
-
-Each scenario prints its correlation ID, for following its events in the logs and in AKHQ. The script exits with 1 if any check fails.
+Each service logs to `var/e2e/<service>.log`. Every scenario sends its own correlation ID (`saga-e2e-<run>-<scenario>`), so searching the logs for it shows that scenario's whole journey across the three services.
 
 ## Retries and dead letters
 
@@ -253,19 +252,19 @@ Services connect with `TYPEORM_HOST`, `TYPEORM_PORT`, `TYPEORM_USERNAME`, `TYPEO
 
 ## Scripts
 
-| Script                            | What it does                                                                             |
-| --------------------------------- | ---------------------------------------------------------------------------------------- |
-| `npm run build`                   | Build every app into `dist/apps/<service>`                                               |
-| `npm run lint`                    | ESLint with type-aware rules                                                             |
-| `npm run format`                  | Prettier on the whole repo                                                               |
-| `npm run typecheck`               | `tsc` over all apps, libs and tests                                                      |
-| `npm test`                        | Unit tests (`*.spec.ts`)                                                                 |
-| `npm run test:cov`                | Unit tests with the coverage gate                                                        |
-| `npm run test:int`                | Integration tests (`*.int-spec.ts`) on throwaway Postgres and Kafka; needs Docker        |
-| `npm run bench:import`            | Benchmark the CSV import and API latency against the running inventory service           |
-| `npm run e2e:saga`                | The Saga scenarios 1-4 against the running services; `-- --service-down` runs scenario 5 |
-| `npm run dlt:replay -- <service>` | List a service's dead letters; add `--event-id <id>` or `--all` to retry them            |
-| `npm run infra:down`              | Stop the Docker stack (data is kept)                                                     |
+| Script                            | What it does                                                                      |
+| --------------------------------- | --------------------------------------------------------------------------------- |
+| `npm run build`                   | Build every app into `dist/apps/<service>`                                        |
+| `npm run lint`                    | ESLint with type-aware rules                                                      |
+| `npm run format`                  | Prettier on the whole repo                                                        |
+| `npm run typecheck`               | `tsc` over all apps, libs and tests                                               |
+| `npm test`                        | Unit tests (`*.spec.ts`)                                                          |
+| `npm run test:cov`                | Unit tests; fails below 80% lines and statements, 70% branches or 75% functions   |
+| `npm run test:int`                | Integration tests (`*.int-spec.ts`) on throwaway Postgres and Kafka; needs Docker |
+| `npm run test:e2e`                | Build, then the 5 Saga scenarios against the three built services; needs Docker   |
+| `npm run bench:import`            | Benchmark the CSV import and API latency against the running inventory service    |
+| `npm run dlt:replay -- <service>` | List a service's dead letters; add `--event-id <id>` or `--all` to retry them     |
+| `npm run infra:down`              | Stop the Docker stack (data is kept)                                              |
 
 The pre-commit hook runs ESLint and Prettier on staged files, then `typecheck`.
 
