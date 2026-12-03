@@ -831,7 +831,7 @@ Goal: heavy work off the main thread, and tests that prove the system is correct
 Goal: GitOps deployment and a README that sells the project.
 
 - [x] Multi-stage Dockerfiles for all 3 services
-- [ ] GitHub Actions: PR checks, then image build, push, and GitOps tag update on `main`
+- [x] GitHub Actions: PR checks, then image build, push, and GitOps tag update on `main`
 - [x] kind cluster with Strimzi Kafka, Postgres, and AKHQ
 - [x] Helm charts with probes, resources, config, secrets and the migration job
 - [ ] ArgoCD Applications with auto-sync, self-heal and prune; test a deploy and a rollback

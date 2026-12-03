@@ -368,7 +368,7 @@ The Argo CD password: `kubectl --context kind-shopflow -n argocd get secret argo
 1. A pull request runs [CI](.github/workflows/ci.yml): format, lint, types, unit tests with the coverage gate, build, integration and end-to-end tests.
 2. On `main`, CI also builds the three images for amd64 and arm64, pushes them to GitHub Container Registry tagged with the commit SHA, and commits the new tags to [deploy/environments/local](deploy/environments/local).
 3. Argo CD sees that commit within a minute: each service's migration Job runs, then the pods roll over one at a time (a new pod must be ready before an old one stops).
-4. **Rollback:** `git revert` the tag commit and push. Argo CD rolls the old images back the same way.
+4. **Rollback:** `git revert` the tag commit and push. Argo CD rolls the old images back the same way. A push that changes only `deploy/environments/` starts no CI run, so nothing builds and redeploys over the rollback.
 
 ### Watching a rebalance
 
