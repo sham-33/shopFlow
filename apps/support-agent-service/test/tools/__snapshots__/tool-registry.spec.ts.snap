@@ -1,0 +1,50 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the agent's tools > are described to the model like this 1`] = `
+[
+  {
+    "description": "Lists the customer's own orders, newest first: each one's ID, status, total in rupees, payment method and the time it was placed. Use it when the customer asks about their orders without giving an order ID, such as "where is my order?" or "my last order", or gives only the start of an ID. Do not use it when you already have the whole ID of the order they mean; use get_order, which also shows what was bought. It shows at most 10 orders and says when there are more.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "description": "How many orders to list, from 1 to 10. Leave it out for 10.",
+          "type": "integer",
+        },
+        "status": {
+          "description": "Only orders in this status.",
+          "enum": [
+            "PENDING",
+            "AWAITING_PAYMENT",
+            "CONFIRMED",
+            "FAILED",
+            "CANCELLED",
+            "REFUNDED",
+          ],
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "list_my_orders",
+  },
+  {
+    "description": "Gets one of the customer's own orders: its status, what was bought, the amounts in rupees, the payment method and, if it was cancelled, why. Use it when you have the whole ID of the order the customer means, from them or from list_my_orders. Do not guess or complete an ID; use list_my_orders to find it. It shows at most 20 of the order's items and says when there are more.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "orderId": {
+          "description": "The whole ID of the order.",
+          "format": "uuid",
+          "type": "string",
+        },
+      },
+      "required": [
+        "orderId",
+      ],
+      "type": "object",
+    },
+    "name": "get_order",
+  },
+]
+`;

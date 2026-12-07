@@ -2,6 +2,8 @@
 
 Event-driven e-commerce backend: three NestJS services (order, inventory, payment) that talk only through Kafka. The design and the week-by-week build plan are in `docs/plan.md`; tick items there as they are finished.
 
+A 4th service, an AI support agent (`apps/support-agent-service`), is being built from `docs/support-agent-plan.md`. The table at its top lists what changed from the original design and wins over the text below it.
+
 Follow the conventions below for every change. They are written for both people and AI agents.
 
 @docs/engineering-conventions.md
@@ -20,5 +22,5 @@ npm run cluster:up                 # kind cluster + Argo CD; always pass --conte
 
 ## Working agreements
 
-- Edit `docs/plan.md` with a script (for example `sed` or Python), not the editor tools. The editor's format-on-save reflows every table in it.
+- Edit `docs/plan.md` and `docs/support-agent-plan.md` with a script (for example `sed` or Python), not the editor tools. The editor's format-on-save reflows every table in them.
 - Do not commit or push unless asked.

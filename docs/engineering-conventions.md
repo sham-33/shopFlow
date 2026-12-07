@@ -29,6 +29,7 @@ apps/<service>/
 │   ├── services/             # business rules
 │   ├── domain/               # enums, state machines, strategies: pure rules, no HTTP or database
 │   ├── gateways/             # payment service: one PaymentGateway per method, PaymentGatewayFactory
+│   ├── harness/, llm/, shopflow/, tools/, prompts/  # support agent: see "Support agent" below
 │   ├── workers/              # worker-thread entries and their pools (inventory: CSV import; payment: invoice PDFs)
 │   ├── repository/           # <name>.repository.ts (interface + token), typeorm-<name>.repository.ts
 │   ├── entities/             # TypeORM tables
@@ -236,6 +237,18 @@ Heavy CPU work (parsing a large CSV, drawing a PDF) runs in a Piscina pool, so t
 - Put the logic in a plain function the worker calls, and unit test that function directly. Test the pool itself with the TypeScript worker: `execArgv: ['--import', 'tsx']` plus `TSX_TSCONFIG_PATH=tsconfig.spec.json` (via `vi.stubEnv`), because the root tsconfig lists no files and tsx would otherwise compile decorators the wrong way.
 - Leave one core for the main thread: `maxThreads` is `availableParallelism() - 1`, but never below the pool's `minThreads`.
 - Work done after a commit (drawing an invoice) never undoes the commit. It runs after the transaction, logs its own failures, and is caught up at the next start.
+
+## Support agent
+
+`apps/support-agent-service` runs an AI agent on the Claude API. The design is in [support-agent-plan.md](support-agent-plan.md); the table at its top wins over the text below it.
+
+- **The model asks, the code decides.** Nothing that must hold (whose order it is, what needs approval, a limit) may depend on the prompt.
+- **The customer comes from the `RunContext`**, never from the model. No tool takes a customer ID; a test checks every tool's schema.
+- **A conversation only grows.** Never edit, reorder or drop earlier messages, and keep the model's content blocks exactly as they came, thinking included. Every `tool_use` gets one `tool_result`, all in the next message. `AgentRunner` leaves every conversation in a state the next run can go on from, even when it fails.
+- **Only `llm/anthropic.provider.ts` imports the SDK.** Everything else uses the types in `llm/llm-provider.ts`.
+- **A new tool:** extend `BaseTool`, write its description as instructions to a new colleague (what it does, when to use it, when not, what comes back), return only the fields the model needs, and add it at the end of the list in `tools/create-tools.ts`. Use `z.strictObject` for its input. Throw `ToolError` for a failure the model can act on. The snapshot of the tool definitions then changes: read the difference before you accept it (`npx vitest -u`).
+- **Tests** use `FakeProvider` (`test/fakes/`), a scripted model that rejects a conversation the real API would reject. `buildAgent()` puts the agent together without Nest, for tests, scripts and evals.
+- Scripts that run through `tsx` cannot use Nest's injection, which needs decorator metadata.
 
 ## Deployment
 

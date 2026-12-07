@@ -81,6 +81,21 @@
           }
         }
       }
+    },
+    "support-agent-service": {
+      "type": "application",
+      "root": "apps/support-agent-service",
+      "entryFile": "main",
+      "sourceRoot": "apps/support-agent-service/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/support-agent-service/tsconfig.app.json",
+        "builder": {
+          "type": "rspack",
+          "options": {
+            "configPath": "apps/support-agent-service/rspack.config.mjs"
+          }
+        }
+      }
     }
   }
 }

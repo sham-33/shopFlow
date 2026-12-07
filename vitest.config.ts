@@ -32,7 +32,14 @@ export default defineConfig({
         // tests (*.int-spec.ts), not by mocked unit tests.
         '**/typeorm-*.repository.ts',
       ],
-      thresholds: { lines: 80, statements: 80, branches: 70, functions: 75 },
+      thresholds: {
+        lines: 80,
+        statements: 80,
+        branches: 70,
+        functions: 75,
+        // The support agent's safety depends on these (docs/support-agent-plan.md, section 11).
+        'apps/support-agent-service/src/{harness,hooks,tools}/**/*.ts': { lines: 85 },
+      },
     },
     projects: [
       {
