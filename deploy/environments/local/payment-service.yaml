@@ -4,7 +4,7 @@
 name: payment-service
 image:
   repository: ghcr.io/sham-33/shopflow-payment-service
-  tag: 74251e8506686dfae9d8c7260dfbf2fbe67e41d8
+  tag: 49444c37c2d3ced336f5d8a2f300c1e609d5c494
 config:
   TYPEORM_HOST: postgres.shopflow
   TYPEORM_PORT: '5432'
