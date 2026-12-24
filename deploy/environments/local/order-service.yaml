@@ -4,7 +4,7 @@
 name: order-service
 image:
   repository: ghcr.io/sham-33/shopflow-order-service
-  tag: 49444c37c2d3ced336f5d8a2f300c1e609d5c494
+  tag: 4402dae3cc271588980c17bde635a698ae4a7538
 config:
   TYPEORM_HOST: postgres.shopflow
   TYPEORM_PORT: '5432'
