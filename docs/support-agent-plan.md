@@ -964,7 +964,7 @@ Goal: a project that tells its own story with numbers.
 ### Stretch goals
 
 - [ ] Proactive help: consume ShopFlow's `PaymentFailed` Kafka events and open a conversation offering help
-- [ ] Answer help-centre questions with retrieval over a small FAQ (pgvector)
+- [x] Answer policy questions with retrieval over the policy PDFs (`search_policies`; in memory instead of pgvector, because there are fewer than 20 passages). Terminal chat only so far: before the service uses it, choose an embedding setup that fits the Alpine image
 - [ ] Expose the tools as an MCP server so other AI clients can use them
 - [ ] Context compaction for very long conversations
 - [ ] A router agent with specialist sub-agents (orders, products)

@@ -29,7 +29,7 @@ apps/<service>/
 │   ├── services/             # business rules
 │   ├── domain/               # enums, state machines, strategies: pure rules, no HTTP or database
 │   ├── gateways/             # payment service: one PaymentGateway per method, PaymentGatewayFactory
-│   ├── harness/, llm/, shopflow/, tools/, prompts/  # support agent: see "Support agent" below
+│   ├── harness/, llm/, shopflow/, tools/, policies/, prompts/  # support agent: see "Support agent" below
 │   ├── workers/              # worker-thread entries and their pools (inventory: CSV import; payment: invoice PDFs)
 │   ├── repository/           # <name>.repository.ts (interface + token), typeorm-<name>.repository.ts
 │   ├── entities/             # TypeORM tables
@@ -247,6 +247,7 @@ Heavy CPU work (parsing a large CSV, drawing a PDF) runs in a Piscina pool, so t
 - **A conversation only grows.** Never edit, reorder or drop earlier messages, and keep the model's content blocks exactly as they came, thinking included. Every `tool_use` gets one `tool_result`, all in the next message. `AgentRunner` leaves every conversation in a state the next run can go on from, even when it fails.
 - **Only `llm/anthropic.provider.ts` imports the SDK.** Everything else uses the types in `llm/llm-provider.ts`.
 - **A new tool:** extend `BaseTool`, write its description as instructions to a new colleague (what it does, when to use it, when not, what comes back), return only the fields the model needs, and add it at the end of the list in `tools/create-tools.ts`. Use `z.strictObject` for its input. Throw `ToolError` for a failure the model can act on. The snapshot of the tool definitions then changes: read the difference before you accept it (`npx vitest -u`).
+- **Policies** (RAG): `search_policies` finds the parts of the PDFs in `src/policies/documents/` closest in meaning to a query, and the model answers from them. Change a policy in `scripts/create-policy-pdfs.ts`, then run `npm run policies:pdf`, never the PDF itself. A policy may only state what the services really do; a test compares its limits with their constants. The embedding model runs locally (`LocalEmbedder`). Its library is a dev dependency until the service itself uses it, because it is large and does not run on Alpine.
 - **Tests** use `FakeProvider` (`test/fakes/`), a scripted model that rejects a conversation the real API would reject. `buildAgent()` puts the agent together without Nest, for tests, scripts and evals.
 - Scripts that run through `tsx` cannot use Nest's injection, which needs decorator metadata.
 

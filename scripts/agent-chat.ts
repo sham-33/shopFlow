@@ -1,7 +1,8 @@
 /**
  * Chat with the support agent in the terminal (docs/support-agent-plan.md,
  * week 1). It uses the real Claude API, which costs money, and a ShopFlow in
- * memory with a few orders.
+ * memory with a few orders. Policy questions are answered from the PDFs in
+ * src/policies/documents; the first start downloads the search model (34 MB).
  *
  *   1. Put ANTHROPIC_API_KEY=... in .env
  *   2. npm run agent:chat
@@ -24,6 +25,9 @@ import { buildAgent } from '../apps/support-agent-service/src/harness/build-agen
 import type { RunEvent } from '../apps/support-agent-service/src/harness/run-events.js';
 import { AnthropicProvider } from '../apps/support-agent-service/src/llm/anthropic.provider.js';
 import type { AgentMessage } from '../apps/support-agent-service/src/llm/llm-provider.js';
+import { LocalEmbedder } from '../apps/support-agent-service/src/policies/local-embedder.js';
+import { readPolicies } from '../apps/support-agent-service/src/policies/read-policies.js';
+import { VectorPolicySearch } from '../apps/support-agent-service/src/policies/vector-policy-search.js';
 import { FakeShopFlowClient } from '../apps/support-agent-service/src/shopflow/fake-shopflow.client.js';
 import type {
   OrderDetails,
@@ -99,9 +103,12 @@ function show(event: RunEvent): void {
 }
 
 async function chat(config: AgentConfig): Promise<void> {
+  console.log('Reading the policies...');
+  const passages = await readPolicies();
   const agent = buildAgent({
     llm: AnthropicProvider.fromConfig(config),
     shopflow: new FakeShopFlowClient({ orders: [...ORDERS, SOMEONE_ELSES] }),
+    policies: await VectorPolicySearch.create(await LocalEmbedder.load(), passages),
   });
 
   console.log(`Chatting with ${config.model} (effort: ${config.effort}). Your orders:`);

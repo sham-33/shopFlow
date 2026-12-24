@@ -26,6 +26,7 @@
     "bench:import": "tsx --tsconfig tsconfig.spec.json scripts/benchmark-import.ts",
     "dlt:replay": "tsx --tsconfig tsconfig.spec.json scripts/replay-dlt.ts",
     "agent:chat": "tsx --env-file-if-exists=.env --tsconfig tsconfig.spec.json scripts/agent-chat.ts",
+    "policies:pdf": "tsx --tsconfig tsconfig.spec.json scripts/create-policy-pdfs.ts",
     "migration:generate:inventory": "npm run typeorm -- migration:generate -d apps/inventory-service/src/config/data-source.ts",
     "migration:run:inventory": "npm run typeorm -- migration:run -d apps/inventory-service/src/config/data-source.ts",
     "migration:revert:inventory": "npm run typeorm -- migration:revert -d apps/inventory-service/src/config/data-source.ts",
@@ -72,10 +73,12 @@
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "typeorm": "^1.1.3",
+    "unpdf": "3.1.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@huggingface/transformers": "4.3.2",
     "@nestjs/cli": "^12.0.15",
     "@nestjs/schematics": "^12.0.16",
     "@nestjs/testing": "^12.6.0",

@@ -33,7 +33,7 @@ export const MAX_OUTPUT_TOKENS = 4_096;
 export const MAX_OUTPUT_TOKENS_ON_RETRY = 16_000;
 
 /** The system prompt in use: src/prompts/support-agent.<version>.md. */
-export const PROMPT_VERSION = 'v1';
+export const PROMPT_VERSION = 'v2';
 
 // Limits of one run (docs/support-agent-plan.md, section 3.2)
 
@@ -60,6 +60,26 @@ export const MAX_LISTED_ORDERS = 10;
 
 /** Most order lines get_order shows. */
 export const MAX_LISTED_ORDER_ITEMS = 20;
+
+/** Passages search_policies returns. */
+export const MAX_POLICY_PASSAGES = 3;
+
+/** Longest search text search_policies takes. */
+export const MAX_POLICY_QUERY_CHARS = 300;
+
+// Policy search
+
+/** Open model that turns text into vectors, about 34 MB. It understands English only. */
+export const EMBEDDING_MODEL = 'Xenova/bge-small-en-v1.5';
+
+/** What this model expects before a query, but not before a passage. */
+export const EMBEDDING_QUERY_PREFIX = 'Represent this sentence for searching relevant passages: ';
+
+/** Where the model is kept once downloaded. */
+export const LOCAL_MODEL_DIR = 'var/models';
+
+/** Longest passage: the model reads 512 tokens, about 2,000 characters, and ignores the rest. */
+export const MAX_PASSAGE_CHARS = 1_200;
 
 // What the harness itself tells the customer, when the model cannot
 

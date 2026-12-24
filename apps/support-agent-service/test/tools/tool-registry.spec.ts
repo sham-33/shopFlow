@@ -4,6 +4,7 @@ import type { AgentTool } from '../../src/tools/agent-tool.js';
 import { createTools } from '../../src/tools/create-tools.js';
 import { ToolRegistry } from '../../src/tools/tool-registry.js';
 import { aRunContext } from '../builders/run.builder.js';
+import { FakePolicySearch } from '../fakes/fake.policy-search.js';
 import { stubTool } from '../fakes/stub.tool.js';
 
 describe('ToolRegistry', () => {
@@ -61,7 +62,10 @@ describe('ToolRegistry', () => {
 });
 
 describe("the agent's tools", () => {
-  const tools = createTools({ shopflow: new FakeShopFlowClient() });
+  const tools = createTools({
+    shopflow: new FakeShopFlowClient(),
+    policies: new FakePolicySearch(),
+  });
   const { definitions } = new ToolRegistry(tools);
 
   // A changed definition breaks every cached prompt and can change how the

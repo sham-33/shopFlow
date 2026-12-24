@@ -46,5 +46,22 @@ exports[`the agent's tools > are described to the model like this 1`] = `
     },
     "name": "get_order",
   },
+  {
+    "description": "Searches ShopFlow's policy documents: cancellations, refunds, returns, failed payments, ways to pay, the wallet, coupons, prices, order limits, delivery, invoices and privacy. Use it for any question about rules, such as "how long does a refund take?" or "can I pay by cash?", before you answer. Do not use it to find out what happened to one of the customer's orders; use list_my_orders or get_order. A question can need both. It returns the 3 passages closest to the query, best first, with their document, section and page. They may not answer the question: then the policies do not cover it.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "description": "What to look for, as a short question in English, whatever language the chat is in.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "query",
+      ],
+      "type": "object",
+    },
+    "name": "search_policies",
+  },
 ]
 `;
