@@ -258,6 +258,7 @@ describe('AnthropicProvider', () => {
   it('can be made from the config', () => {
     expect(
       AnthropicProvider.fromConfig({
+        provider: 'anthropic',
         apiKey: 'test-key',
         model: 'claude-sonnet-5-5',
         effort: 'low',

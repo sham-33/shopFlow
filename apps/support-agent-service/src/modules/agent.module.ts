@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AGENT_CONFIG, type AgentConfig, readAgentConfig } from '../config/agent.config.js';
 import { PROMPT_VERSION } from '../constants.js';
-import { AnthropicProvider } from '../llm/anthropic.provider.js';
+import { createLlmProvider } from '../llm/create-provider.js';
 import { LLM_PROVIDER } from '../llm/llm-provider.js';
 import { loadPrompt, SYSTEM_PROMPT } from '../prompts/load-prompt.js';
 
@@ -12,7 +12,7 @@ import { loadPrompt, SYSTEM_PROMPT } from '../prompts/load-prompt.js';
     {
       provide: LLM_PROVIDER,
       inject: [AGENT_CONFIG],
-      useFactory: (config: AgentConfig) => AnthropicProvider.fromConfig(config),
+      useFactory: (config: AgentConfig) => createLlmProvider(config),
     },
     { provide: SYSTEM_PROMPT, useFactory: () => loadPrompt(PROMPT_VERSION) },
   ],

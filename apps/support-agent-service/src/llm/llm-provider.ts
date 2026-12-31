@@ -1,5 +1,5 @@
-// The harness's own view of a language model. Only anthropic.provider.ts knows
-// the SDK; everything else depends on these types, so tests and evals can put
+// The harness's own view of a language model. Only a *.provider.ts file knows
+// an SDK; everything else depends on these types, so tests and evals can put
 // a scripted model in its place.
 
 /** Injection token for the LlmProvider. */

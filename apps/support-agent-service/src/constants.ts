@@ -14,8 +14,14 @@ export const API_DOCS = {
 
 // The model
 
-/** Model used outside production when AGENT_MODEL is not set. */
+/** Provider used outside production when AGENT_PROVIDER is not set. */
+export const DEFAULT_AGENT_PROVIDER = 'gemini';
+
+/** Claude model used outside production when AGENT_MODEL is not set. */
 export const DEFAULT_AGENT_MODEL = 'claude-sonnet-5-5';
+
+/** Gemini model used outside production when AGENT_MODEL is not set. */
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
 
 /** Thinking effort used outside production when AGENT_EFFORT is not set. Low suits chat. */
 export const DEFAULT_AGENT_EFFORT = 'low';

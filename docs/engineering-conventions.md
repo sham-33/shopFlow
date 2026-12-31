@@ -241,12 +241,12 @@ Heavy CPU work (parsing a large CSV, drawing a PDF) runs in a Piscina pool, so t
 
 ## Support agent
 
-`apps/support-agent-service` runs an AI agent on the Claude API. The design is in [support-agent-plan.md](support-agent-plan.md); the table at its top wins over the text below it.
+`apps/support-agent-service` runs an AI agent. The default provider is Gemini (`AGENT_PROVIDER=gemini`); Claude is still available with `AGENT_PROVIDER=anthropic`. The design is in [support-agent-plan.md](support-agent-plan.md); the table at its top wins over the text below it.
 
 - **The model asks, the code decides.** Nothing that must hold (whose order it is, what needs approval, a limit) may depend on the prompt.
 - **The customer comes from the `RunContext`**, never from the model. No tool takes a customer ID; a test checks every tool's schema.
 - **A conversation only grows.** Never edit, reorder or drop earlier messages, and keep the model's content blocks exactly as they came, thinking included. Every `tool_use` gets one `tool_result`, all in the next message. `AgentRunner` leaves every conversation in a state the next run can go on from, even when it fails.
-- **Only `llm/anthropic.provider.ts` imports the SDK.** Everything else uses the types in `llm/llm-provider.ts`.
+- **Only a `llm/*.provider.ts` file imports an SDK.** `anthropic.provider.ts` imports `@anthropic-ai/sdk`; `gemini.provider.ts` imports `@google/genai`. Everything else uses the types in `llm/llm-provider.ts`.
 - **A new tool:** extend `BaseTool`, write its description as instructions to a new colleague (what it does, when to use it, when not, what comes back), return only the fields the model needs, and add it at the end of the list in `tools/create-tools.ts`. Use `z.strictObject` for its input. Throw `ToolError` for a failure the model can act on. The snapshot of the tool definitions then changes: read the difference before you accept it (`npx vitest -u`).
 - **Policies** (RAG): `search_policies` finds the parts of the PDFs in `src/policies/documents/` closest in meaning to a query, and the model answers from them. Change a policy in `scripts/create-policy-pdfs.ts`, then run `npm run policies:pdf`, never the PDF itself. A policy may only state what the services really do; a test compares its limits with their constants. The embedding model runs locally (`LocalEmbedder`). Its library is a dev dependency until the service itself uses it, because it is large and does not run on Alpine.
 - **Tests** use `FakeProvider` (`test/fakes/`), a scripted model that rejects a conversation the real API would reject. `buildAgent()` puts the agent together without Nest, for tests, scripts and evals.
