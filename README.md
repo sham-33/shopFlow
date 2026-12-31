@@ -8,6 +8,7 @@ An event-driven e-commerce backend: three NestJS services (Order, Inventory, Pay
 - **Failures handled:** retry topics with backoff, a dead-letter topic per service, a replay command, and a guard against late events for cancelled orders.
 - **Heavy work off the event loop:** CSV import and invoice PDFs run on worker-thread pools (Piscina), with the measured effect on API latency below.
 - **Tested at every level:** 1,200 unit tests (99% line coverage, gated), integration tests on real Postgres and Kafka (Testcontainers), and the five Saga scenarios end to end against the built services.
+- **Usable by AI apps:** an MCP server lets Claude Code search products, place and cancel orders, and restock the shop ([docs/mcp-server.md](docs/mcp-server.md)). The customer comes from a signed token, never from the AI.
 - **Shipped with GitOps:** one multi-stage Dockerfile, GitHub Actions building amd64 and arm64 images, Helm charts with probes and migration Jobs, and Argo CD deploying to a kind cluster running Strimzi Kafka.
 
 ## Architecture
@@ -253,6 +254,16 @@ curl -X POST localhost:3003/api/v1/wallets/11111111-1111-4111-8111-111111111111/
   -H 'content-type: application/json' -d '{"amount":2000}'
 ```
 
+## Using ShopFlow from an AI app
+
+`apps/mcp-service` offers ShopFlow's actions as MCP tools, so an AI app such as Claude Code can shop: "top up my wallet with 5000 and order 2 blue kettles". With ShopFlow running (`npm run stack:up`):
+
+```bash
+npm run mcp:token -- --admin    # prints a token and the `claude mcp add` command to paste
+```
+
+The tools, the setup and the safety rules are in [docs/mcp-server.md](docs/mcp-server.md).
+
 ## Following one order
 
 Every request gets a correlation ID: send your own in `X-Correlation-Id`, or read the one the response returns. The events the request causes carry it in their envelope and in an `x-correlation-id` header, and every log line written for it, in any service, has it as `correlationId`.
@@ -275,7 +286,7 @@ In AKHQ (http://localhost:8080), open the `orders.events`, `inventory.events` an
 
 ## Checking the Saga end to end
 
-`npm run test:e2e` builds the three services and plays the scenarios of [docs/plan.md, section 9.3](docs/plan.md#93-end-to-end-saga-tests). Like the integration tests it needs only Docker. It starts a Postgres per service and one Kafka in containers, runs each built service (`dist/apps/<service>/main.js`) as its own process, and talks to them through their public APIs only. It takes about 40 seconds.
+`npm run test:e2e` builds the services and plays the scenarios of [docs/plan.md, section 9.3](docs/plan.md#93-end-to-end-saga-tests). Like the integration tests it needs only Docker. It starts a Postgres per service and one Kafka in containers, runs each built service (`dist/apps/<service>/main.js`) as its own process, and talks to them through their public APIs only.
 
 1. **Happy path:** the order is CONFIRMED, 2 of 5 units are sold, the wallet is charged, and the invoice PDF can be downloaded.
 2. **Payment fails** (wallet too low): the order is CANCELLED for `PAYMENT_FAILED` and the stock is back to 5.
@@ -283,7 +294,9 @@ In AKHQ (http://localhost:8080), open the `orders.events`, `inventory.events` an
 4. **Customer cancels after paying:** the order ends REFUNDED, the stock is back and the wallet is restored.
 5. **Payment service down:** the suite stops the payment service with SIGTERM, the order waits in AWAITING_PAYMENT, and once the service is started again the order is CONFIRMED.
 
-Each service logs to `var/e2e/<service>.log`. Every scenario sends its own correlation ID (`saga-e2e-<run>-<scenario>`), so searching the logs for it shows that scenario's whole journey across the three services.
+A second suite, `e2e/mcp.e2e-spec.ts`, shops through the MCP server in the same way: order, cancel and refund, out of stock and restock, another customer's order, and a service that is down.
+
+Each service logs to `var/e2e/<suite>/<service>.log`. Every Saga scenario sends its own correlation ID (`saga-e2e-<run>-<scenario>`), so searching the logs for it shows that scenario's whole journey across the three services.
 
 ## Retries and dead letters
 
@@ -331,7 +344,7 @@ To run it yourself: start the infrastructure and the inventory service (`CSV_IMP
 
 One multi-stage [Dockerfile](Dockerfile) builds every service: `docker build --build-arg SERVICE=order-service .`. The build stage compiles the TypeScript on the builder's own platform; the final stage is `node:24-alpine` with the production dependencies and the service's bundle (`dist/main.js`, `dist/migrate.js` and any worker files), running as the `node` user with a `HEALTHCHECK` on `/health/live`. Images listen on port 3000.
 
-`npm run stack:up` builds the three images and runs them in Docker Compose next to the infrastructure, each after a one-shot container that runs its migrations (`node dist/migrate.js`), on the same host ports as `npm run start:dev`. `npm run stack:down` stops everything.
+`npm run stack:up` builds the images of the three services and the MCP server and runs them in Docker Compose next to the infrastructure, each service after a one-shot container that runs its migrations (`node dist/migrate.js`), on the same host ports as `npm run start:dev`. `npm run stack:down` stops everything.
 
 ## Kubernetes and Argo CD
 
@@ -418,9 +431,10 @@ Services connect with `TYPEORM_HOST`, `TYPEORM_PORT`, `TYPEORM_USERNAME`, `TYPEO
 | `npm test`                        | Unit tests (`*.spec.ts`)                                                          |
 | `npm run test:cov`                | Unit tests; fails below 80% lines and statements, 70% branches or 75% functions   |
 | `npm run test:int`                | Integration tests (`*.int-spec.ts`) on throwaway Postgres and Kafka; needs Docker |
-| `npm run test:e2e`                | Build, then the 5 Saga scenarios against the three built services; needs Docker   |
+| `npm run test:e2e`                | Build, then the Saga and MCP scenarios against the built services; needs Docker   |
 | `npm run bench:import`            | Benchmark the CSV import and API latency against the running inventory service    |
 | `npm run dlt:replay -- <service>` | List a service's dead letters; add `--event-id <id>` or `--all` to retry them     |
+| `npm run mcp:token`               | Create an access token for the MCP server; add `--admin` for the admin tools      |
 | `npm run infra:down`              | Stop the Docker stack (data is kept)                                              |
 | `npm run stack:up`                | Build the images and run them in Docker Compose with the infrastructure           |
 | `npm run stack:down`              | Stop the Compose stack, services included (data is kept)                          |

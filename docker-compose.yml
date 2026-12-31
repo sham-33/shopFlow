@@ -102,7 +102,7 @@ services:
               properties:
                 bootstrap.servers: "kafka:19092"
 
-  # The three services, each after a one-shot container that applies its
+  # The services, each after a one-shot container that applies its
   # migrations, as the migration Job does in Kubernetes. Host ports are the
   # ones `npm run start:dev` uses, so stop those first.
   order-migrate:
@@ -207,6 +207,25 @@ services:
         condition: service_completed_successfully
       kafka-init:
         condition: service_completed_successfully
+
+  # Lets AI apps such as Claude Code use the three services (docs/mcp-server.md).
+  # Without a database there is nothing to migrate. The default secret is public:
+  # fine on this machine, nowhere else.
+  mcp-service:
+    profiles: [apps]
+    image: ghcr.io/sham-33/shopflow-mcp-service:local
+    build:
+      context: .
+      args: { SERVICE: mcp-service }
+    environment:
+      ORDER_SERVICE_URL: http://order-service:3000
+      INVENTORY_SERVICE_URL: http://inventory-service:3000
+      PAYMENT_SERVICE_URL: http://payment-service:3000
+      MCP_SERVER_URL: ${MCP_SERVER_URL:-http://localhost:3005/api/mcp}
+      MCP_TOKEN_SECRET: ${MCP_TOKEN_SECRET:-shopflow-local-mcp-secret-never-use-in-production}
+      SWAGGER_ENABLED: 'true'
+    ports:
+      - '${MCP_PORT:-3005}:3000'
 
 volumes:
   postgres-data:

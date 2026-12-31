@@ -96,6 +96,15 @@
           }
         }
       }
+    },
+    "mcp-service": {
+      "type": "application",
+      "root": "apps/mcp-service",
+      "entryFile": "main",
+      "sourceRoot": "apps/mcp-service/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/mcp-service/tsconfig.app.json"
+      }
     }
   }
 }

@@ -30,6 +30,7 @@ apps/<service>/
 │   ├── domain/               # enums, state machines, strategies: pure rules, no HTTP or database
 │   ├── gateways/             # payment service: one PaymentGateway per method, PaymentGatewayFactory
 │   ├── harness/, llm/, shopflow/, tools/, policies/, prompts/  # support agent: see "Support agent" below
+│   ├── auth/, mcp/, shopflow/, tools/  # mcp-service: see "MCP server" below
 │   ├── workers/              # worker-thread entries and their pools (inventory: CSV import; payment: invoice PDFs)
 │   ├── repository/           # <name>.repository.ts (interface + token), typeorm-<name>.repository.ts
 │   ├── entities/             # TypeORM tables
@@ -40,7 +41,7 @@ apps/<service>/
 │   └── migrations/
 └── test/                     # same folders as src/, e.g. test/services/products.service.spec.ts
 
-e2e/                          # the Saga scenarios against the three built services (npm run test:e2e)
+e2e/                          # the Saga scenarios and shopping through MCP, against the built services (npm run test:e2e)
 deploy/                       # kind cluster, Kafka/Postgres/AKHQ manifests, the service Helm chart, Argo CD
 
 libs/common/                  # imported as @app/common by every service
@@ -251,6 +252,18 @@ Heavy CPU work (parsing a large CSV, drawing a PDF) runs in a Piscina pool, so t
 - **Tests** use `FakeProvider` (`test/fakes/`), a scripted model that rejects a conversation the real API would reject. `buildAgent()` puts the agent together without Nest, for tests, scripts and evals.
 - Scripts that run through `tsx` cannot use Nest's injection, which needs decorator metadata.
 
+## MCP server
+
+`apps/mcp-service` offers ShopFlow's actions to AI apps as MCP tools. Setup and design are in [mcp-server.md](mcp-server.md).
+
+- **It only calls the public REST APIs.** It has no database, no Kafka and no business rules. Input checks stay light, so the services remain the one place that enforces a limit.
+- **The customer comes from the access token** (`ctx.caller`), never from an input. ShopFlow's APIs return any customer's order, so a tool that takes an order ID gets the order with `getOwnOrder()` first.
+- **A new tool:** extend `ShopFlowTool`, use `z.strictObject` for its input, write its description for an AI that knows nothing about ShopFlow, return a view without the fields it has no use for (`tools/views.ts`), and add it to `tools/create-tools.ts`. Then add a valid call of it to `CALLS` in `test/tools/tools.spec.ts`: the checks that hold for every tool run on that list.
+- **A tool that changes something** sets `checkAfterNoAnswer`, and is not tried again when ShopFlow does not answer. Only `create_order` is, because it has an idempotency key. Use `COMMITS` for one that spends money or cannot be undone, and `ADDS` otherwise.
+- **An admin tool** sets `scope = Scope.ADMIN`.
+- **`shopflow/` knows nothing about MCP**, so that the support agent can share it later.
+- Tests call the tools through the MCP SDK's own client (`TestMcpClient`).
+
 ## Deployment
 
 The services run as containers built from the one [Dockerfile](../Dockerfile), with `NODE_ENV=production`, on Kubernetes deployed by Argo CD from `deploy/` (docs/plan.md, section 10). Git is the only way in: never `kubectl apply` or `helm install` by hand outside `deploy/kind/bootstrap.sh`.
@@ -292,7 +305,7 @@ The services run as containers built from the one [Dockerfile](../Dockerfile), w
   - `npm run test:int` runs the integration tests (`*.int-spec.ts`). Each file starts what it needs with Testcontainers, so Docker must run:
     - `startTestDatabase()` from `libs/common/test/helpers/`: a throwaway Postgres with the service's real migrations;
     - `startTestKafka()` from `libs/messaging/test/helpers/`: the `apache/kafka` image of docker-compose, with every ShopFlow topic.
-  - `npm run test:e2e` builds the services and runs the end-to-end Saga scenarios (`e2e/*.e2e-spec.ts`): each built service runs as its own process (`ServiceProcess` in `e2e/helpers/`) on those containers, and the suite uses only the public HTTP APIs.
+  - `npm run test:e2e` builds the services and runs the end-to-end suites (`e2e/*.e2e-spec.ts`), one after the other: the Saga scenarios, and shopping through MCP. `ShopFlowStack` in `e2e/helpers/` runs each built service as its own process on those containers, and the suites use only the public HTTP APIs and the MCP tools.
 - Tests live in `test/`, mirroring `src/`, and import code through relative `../src/...` paths.
 - The bar, taken from the team's code reviews. `npm run test:cov` fails below it:
   - At least 80% lines and statements, 70% branches and 75% functions.

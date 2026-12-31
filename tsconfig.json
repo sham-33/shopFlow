@@ -54,6 +54,9 @@
       "path": "./apps/support-agent-service/tsconfig.app.json"
     },
     {
+      "path": "./apps/mcp-service/tsconfig.app.json"
+    },
+    {
       "path": "./tsconfig.spec.json"
     }
   ]

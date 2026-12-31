@@ -4,6 +4,8 @@ Event-driven e-commerce backend: three NestJS services (order, inventory, paymen
 
 A 4th service, an AI support agent (`apps/support-agent-service`), is being built from `docs/support-agent-plan.md`. The table at its top lists what changed from the original design and wins over the text below it.
 
+An MCP server (`apps/mcp-service`, port 3005) lets AI apps such as Claude Code use ShopFlow through its REST APIs. See `docs/mcp-server.md`.
+
 Follow the conventions below for every change. They are written for both people and AI agents.
 
 @docs/engineering-conventions.md
@@ -17,6 +19,7 @@ npm run start:dev                  # inventory-service; add `-- order-service` f
 npm run typecheck && npm run lint && npm test
 npm run test:int && npm run test:e2e   # Testcontainers: Docker must run
 npm run stack:up                   # the built images in Docker Compose
+npm run mcp:token -- --admin       # a token for the MCP server, and the command that adds it to Claude Code
 npm run cluster:up                 # kind cluster + Argo CD; always pass --context kind-shopflow to kubectl
 ```
 

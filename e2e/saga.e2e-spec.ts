@@ -1,14 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { inventoryDatabaseConfig } from '../apps/inventory-service/src/config/database.config.js';
-import { orderDatabaseConfig } from '../apps/order-service/src/config/database.config.js';
-import { paymentDatabaseConfig } from '../apps/payment-service/src/config/database.config.js';
-import { startTestDatabase, type TestDatabase } from '../libs/common/test/helpers/test-database.js';
-import { startTestKafka, type TestKafka } from '../libs/messaging/test/helpers/test-kafka.js';
-import { ServiceProcess } from './helpers/service-process.js';
 import { type Order, ShopFlowApi } from './helpers/shopflow-api.js';
+import { ShopFlowStack } from './helpers/shopflow-stack.js';
 
 const PRICE = 500;
 const STOCK = 5;
@@ -17,62 +9,26 @@ const WAIT = { timeout: 30_000, interval: 250 };
 /** How long nothing may happen, before a check that something never did. */
 const QUIET_PERIOD_MS = 2000;
 
-const migrationsOf = (service: string) =>
-  join(import.meta.dirname, `../apps/${service}/src/migrations`);
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const path = ({ history }: Order): string => history.map(({ to }) => to).join(' > ');
 const run = randomUUID().slice(0, 6);
-/** One correlation ID per scenario: grep it in var/e2e/*.log to follow the scenario. */
+/** One correlation ID per scenario: grep it in var/e2e/saga/*.log to follow the scenario. */
 const correlationId = (scenario: number): string => `saga-e2e-${run}-${scenario}`;
 
 // The Saga scenarios of docs/plan.md, section 9.3. The three built services
 // run as separate processes, each with its own Postgres, around one Kafka,
 // and the suite talks to them through their public HTTP APIs only.
 describe('order Saga, end to end', () => {
-  const databases: TestDatabase[] = [];
-  const services: ServiceProcess[] = [];
-  let kafka: TestKafka;
-  let payment: ServiceProcess;
+  let stack: ShopFlowStack;
   let api: ShopFlowApi;
-  let invoiceDir: string;
 
   beforeAll(async () => {
-    const [orderDb, inventoryDb, paymentDb, startedKafka] = await Promise.all([
-      startTestDatabase(orderDatabaseConfig(), migrationsOf('order-service')),
-      startTestDatabase(inventoryDatabaseConfig(), migrationsOf('inventory-service')),
-      startTestDatabase(paymentDatabaseConfig(), migrationsOf('payment-service')),
-      startTestKafka(),
-    ]);
-    databases.push(orderDb, inventoryDb, paymentDb);
-    kafka = startedKafka;
-    invoiceDir = mkdtempSync(join(tmpdir(), 'shopflow-invoices-'));
-
-    const [order, inventory, startedPayment] = await Promise.all([
-      ServiceProcess.start('order-service', { ...orderDb.env, ...kafka.env }),
-      ServiceProcess.start('inventory-service', {
-        ...inventoryDb.env,
-        ...kafka.env,
-      }),
-      ServiceProcess.start('payment-service', {
-        ...paymentDb.env,
-        ...kafka.env,
-        INVOICE_DIR: invoiceDir,
-      }),
-    ]);
-    services.push(order, inventory, startedPayment);
-    payment = startedPayment;
-    api = new ShopFlowApi({
-      order: order.url,
-      inventory: inventory.url,
-      payment: payment.url,
-    });
+    stack = await ShopFlowStack.start('saga');
+    api = new ShopFlowApi(stack.urls);
   });
 
   afterAll(async () => {
-    await Promise.all(services.map((service) => service.stop()));
-    await kafka.stop();
-    await Promise.all(databases.map((database) => database.stop()));
-    rmSync(invoiceDir, { recursive: true, force: true });
+    await stack.stop();
   });
 
   /** The order, once it reaches one of `statuses`. */
@@ -186,7 +142,7 @@ describe('order Saga, end to end', () => {
 
   it('5. payment service down: the order waits in AWAITING_PAYMENT and is CONFIRMED once it is back', async () => {
     const product = await api.createProduct('patient', PRICE, STOCK);
-    await payment.stop();
+    await stack.payment.stop();
 
     // CARD needs no wallet: top-ups go through the stopped service.
     const placed = await api.placeOrder({
@@ -201,7 +157,7 @@ describe('order Saga, end to end', () => {
     expect((await api.order(placed.id)).status).toBe('AWAITING_PAYMENT');
 
     // Its consumer group picks up the payment request where it left off.
-    await payment.restart();
+    await stack.payment.restart();
 
     const order = await orderOnceIn(placed.id, ['CONFIRMED', 'CANCELLED']);
     expect(path(order)).toBe('PENDING > AWAITING_PAYMENT > CONFIRMED');

@@ -62,8 +62,9 @@ export default defineConfig({
         test: {
           name: 'e2e',
           include: ['e2e/**/*.e2e-spec.ts'],
-          // Three built services start as processes; scenario 5 stops one and
-          // starts it again.
+          // Each suite starts the built services as processes, and some
+          // scenarios stop one and start it again. `npm run test:e2e` runs the
+          // suites one after the other: each needs three Postgres and a Kafka.
           hookTimeout: 180_000,
           testTimeout: 120_000,
         },

@@ -1,11 +1,11 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '../..');
-/** Each service's log, for following a failed scenario by its correlation ID. */
-export const E2E_LOG_DIR = join(ROOT, 'var/e2e');
+/** Each suite's folder of service logs, for following a failed scenario by its correlation ID. */
+const E2E_LOG_DIR = join(ROOT, 'var/e2e');
 /** Longest a service may take from start until /health/ready answers 200. */
 const READY_TIMEOUT_MS = 60_000;
 /** Longest a service may take to shut down cleanly before it is killed. */
@@ -17,13 +17,14 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 /**
  * One built service (`dist/apps/<name>/main.js`) running as its own Node
  * process, as it runs in production: on its own port, configured only by
- * environment variables, logging to var/e2e/<name>.log.
+ * environment variables, logging to var/e2e/<suite>/<name>.log.
  */
 export class ServiceProcess {
   private child: ChildProcess | undefined;
 
   private constructor(
     public readonly name: string,
+    private readonly suite: string,
     private readonly port: number,
     private readonly env: Readonly<Record<string, string>>,
   ) {}
@@ -31,9 +32,10 @@ export class ServiceProcess {
   /** Starts the service on a free port and waits until it is ready. */
   public static async start(
     name: string,
+    suite: string,
     env: Readonly<Record<string, string>>,
   ): Promise<ServiceProcess> {
-    const service = new ServiceProcess(name, await freePort(), env);
+    const service = new ServiceProcess(name, suite, await freePort(), env);
     rmSync(service.logFile, { force: true });
     await service.restart();
     return service;
@@ -44,7 +46,7 @@ export class ServiceProcess {
   }
 
   public get logFile(): string {
-    return join(E2E_LOG_DIR, `${this.name}.log`);
+    return join(E2E_LOG_DIR, this.suite, `${this.name}.log`);
   }
 
   /** Starts the service again, on the same port and with the same settings. */
@@ -53,7 +55,7 @@ export class ServiceProcess {
     if (!existsSync(main)) {
       throw new Error(`${main} does not exist: build first (npm run test:e2e does).`);
     }
-    mkdirSync(E2E_LOG_DIR, { recursive: true });
+    mkdirSync(dirname(this.logFile), { recursive: true });
     const log = createWriteStream(this.logFile, { flags: 'a' });
     const child = spawn(process.execPath, [main], {
       cwd: ROOT,
